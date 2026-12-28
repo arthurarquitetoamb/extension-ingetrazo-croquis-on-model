@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Croquis on model — free-hand and geometric annotation over the model, as an
+# Croquis on model -- free-hand and geometric annotation over the model, as an
 # IngeTrazo EXTENSION.
-"""Croquis on model — pencil, pen, brush, shapes and layers over the model.
+"""Croquis on model -- pencil, pen, brush, shapes and layers over the model.
 
 The idea is Blender's Grease Pencil: draw with the mouse over the model,
 keep the sketch in the document, and have it stay there. Two deliberate
@@ -9,7 +9,10 @@ differences, because IngeTrazo is a modeller and not a drawing program:
 
 * **The strokes belong to the model, not to the screen.** Every point is
   stored in world metres, so a scribble made on a wall stays on the wall
-  when you orbit, and is in the same place tomorrow.
+  when you orbit, and is in the same place tomorrow. The width belongs to
+  the model too: a width chosen in pixels is anchored to the zoom it was
+  drawn at, so zooming in makes the stroke grow with the model and
+  zooming out makes it shrink, keeping its proportion to the face.
 * **A stroke lies in one plane**, the plane facing the camera through the
   point where the press landed. That is what ``drag_plane`` is for: the
   viewport keeps reading the cursor on that plane for the whole stroke, so
@@ -17,35 +20,38 @@ differences, because IngeTrazo is a modeller and not a drawing program:
 
 What it gives you:
 
-* **Croquis on model pencil** — a graphite mark that sheds a little powder
+* **Croquis on model pencil** -- a graphite mark that sheds a little powder
   as it goes: grade (hard to soft), powder amount, spread and size, opacity,
   pressure variation, smudge, wobble and taper. The core breaks up like
   graphite on tooth, and loose powder specks settle around the line.
-* **Croquis on model pen** — press, drag, release: one stroke, one undo step. The
+* **Croquis on model pen** -- press, drag, release: one stroke, one undo step. The
   brush is drawn as one continuous, antialiased path (a Catmull-Rom curve
   through the samples), so it is smooth end to end:   no dashes, no clipping pattern, no seams where two segments meet.
-* **Croquis on model brush** — a tool of its own, not a pen setting: a soft halo
+* **Croquis on model brush** -- a tool of its own, not a pen setting: a soft halo
   that fades to nothing, like a breath or a cloud of dust. No edge, no
   core line; the widest, faintest shell is the outer limit of the mark.
   A jitter control nudges each shell apart, so the mark reads as airbrush
-  instead of a uniform band — and the wobble is fixed per stroke, so it
+  instead of a uniform band -- and the wobble is fixed per stroke, so it
   never shimmers as you orbit.
-* **Croquis on model shapes** — straight lines, polylines, rectangles, ellipses,
+* **Croquis on model shapes** -- straight lines, polylines, rectangles, ellipses,
   circles, three-point arcs, regular polygons and stars, all on the plane
   you start them on, all with snapping (stroke ends, shape centres, a grid
-  and 45° angle constraint with Shift). Drag to size, or click-click.
-* **Open or filled** — every stroke can be filled. An open line that is
+  and 45 deg angle constraint with Shift). Drag to size, or click-click.
+  Contour is Pen or None: with None a shape is only its filled colour
+  zone, with no outline drawn around it.
+* **Open or filled** -- every stroke can be filled. An open line that is
   filled is closed for the fill only: the outline stays open, as drawn.
-* **Face to painting** — after Shapes in the panel, select model faces,
+* **Face to painting** -- after Shapes in the panel, select model faces,
   then turn each into a digital painting on the active layer: its contour
   (outer loop and holes, with the pencil, pen or brush settings), a fill
   painting (the face area, holes left empty, in the fill colour, opacity,
   gradient and pattern from Shapes -- the same fill settings, angled
   pattern textures and two-axis draggable gradient tone a filled shape
-  uses), or a
+  uses; its Fill contour is None by default, or pencil, pen or brush
+  when a contour is wanted around the fill), or a
   directional texture of parallel pencil, pen or brush marks clipped to the face at a manually chosen
   angle and spacing. The model face itself is not changed.
-* **Instrument patterns** — each of Pencil, Pen, Brush and Shapes can
+* **Instrument patterns** -- each of Pencil, Pen, Brush and Shapes can
   export its current settings as a JSON pattern file and import one back,
   so a way of working can be kept, shared and reused.
 * **Pen and brush effects** -- line style (solid, dashed, dotted, dash-dot,
@@ -55,25 +61,25 @@ What it gives you:
   darkening and tapered ends for the brush. Effects are stored per stroke,
   so old drawings keep the look they were made with, and a face contour
   assumes the effects of the instrument chosen for it.
-* **Croquis on model eraser** — drag over strokes; they go on release, together.
-* **Layers** — as many as you like, each with a name, visibility, lock and
+* **Croquis on model eraser** -- drag over strokes; they go on release, together.
+* **Layers** -- as many as you like, each with a name, visibility, lock and
   opacity, painted bottom to top. Named drawings appear beneath their layer
   in the panel tree, listed top to bottom and draggable above or below one
   another to change their stacking order. They can be selected there and have
   independent visibility toggles. New strokes land on the active layer and
   the eraser only touches that layer.
-* **Export** — PNG (with a scale, transparent, white, dark or over the
+* **Export** -- PNG (with a scale, transparent, white, dark or over the
   current view), SVG and the clipboard. A best-effort Sheet Composer bridge
   is included, but image insertion is not guaranteed by every IngeTrazo
   build. If the bridge is unavailable, export a PNG and add it with the
   Composer's Image tool.
-* **Sheet visibility** — Croquis marks are viewport overlays; they do not
+* **Sheet visibility** -- Croquis marks are viewport overlays; they do not
   automatically appear in Sheet Composer layouts.
 * Everything lives in the ``.igz`` (the extension's document data), so it
   travels with the project and survives Save/Open, undo and redo.
 
-Install: copy this file into the plugins folder (Extensions ▸ Open plugins
-folder) and restart IngeTrazo — «Croquis on model» appears in the Extensions menu and
+Install: copy this file into the plugins folder (Extensions > Open plugins
+folder) and restart IngeTrazo -- 'Croquis on model' appears in the Extensions menu and
 its tab in the side tray. The plugin API is 0.x: written against API 2.
 """
 from __future__ import annotations
@@ -141,7 +147,7 @@ from tools.base import Tool, ToolContext
 TAU = math.pi * 2.0
 
 #: The name the panel and the menus use, in one place. The extension's
-#: storage key stays «scribble», so drawings saved before the rename open.
+#: storage key stays 'scribble', so drawings saved before the rename open.
 TITLE = "Croquis on model"
 
 #: Bumped when the document layout changes; version 1 kept a flat
@@ -220,8 +226,8 @@ MIN_STEP_PX = 2.5
 MAX_TRACE_SPACING_PX = 18.0
 #: A single stroke never keeps more than this many points.
 MAX_POINTS = 4000
-#: Fill opacity when a stroke is filled.
-FILL_ALPHA = 0.25
+#: Initial fill opacity when a stroke is filled (Shapes opens at 100%).
+FILL_ALPHA = 1.0
 
 #: The pen, as the panel set it (this session's, not the document's).
 _PEN = {
@@ -251,8 +257,23 @@ _PENCIL = {"color": "#343941", "width": 2.0, "hardness": 0.50,
 PENCIL_GRADES = (("9H", 0.95), ("6H", 0.85), ("4H", 0.75), ("2H", 0.65),
                  ("H", 0.57), ("HB", 0.50), ("B", 0.43), ("2B", 0.35),
                  ("4B", 0.25), ("6B", 0.15), ("9B", 0.05))
+
+
+def _nearest_pencil_grade(value) -> float:
+    """The grade hardness nearest ``value`` (HB when unusable).
+
+    The panel offers grades only, so a pattern file carrying a
+    hardness between grades lands on the nearest one instead of
+    falling back to the first entry, 9H.
+    """
+    try:
+        hardness = float(value)
+    except (TypeError, ValueError):
+        return 0.50
+    return min((grade for _label, grade in PENCIL_GRADES),
+               key=lambda grade: abs(grade - hardness))
 #: The shapes tool's own settings.
-_SHAPE = {"kind": "line", "sides": 6}
+_SHAPE = {"kind": "line", "sides": 6, "contour": "pen"}  # pen or none
 #: The brush: a soft halo, kept apart from the pen on purpose.
 _BRUSH = {"color": "#3f7fd1", "width": 34.0, "soft": 0.75, "alpha": 0.55,
           "profile": "even", "jitter": 0.30,
@@ -262,7 +283,7 @@ _BRUSH = {"color": "#3f7fd1", "width": 34.0, "soft": 0.75, "alpha": 0.55,
 #: Higher trace speed skips more small movements for straighter freehand marks.
 _TRACE = {"speed": 0}
 #: Which instrument a face contour assumes: the pen or the brush.
-_FACE_CONTOUR = {"tool": "pen"}  # pencil, pen or brush
+_FACE_CONTOUR = {"tool": "pen", "fill_tool": "none"}  # fill: none/pencil/pen/brush
 #: Directional face texture: instrument, manual angle in the face plane
 #: (0 degrees along the face's longest edge) and spacing as a fraction
 #: of the face diagonal.
@@ -426,7 +447,7 @@ PROFILES = (
     ("Balanced", "even"),
     ("Diffuse", "soft"),
 )
-#: «Concentrated» keeps a narrow dense middle and dies quickly; «diffuse»
+#: 'Concentrated' keeps a narrow dense middle and dies quickly; 'diffuse'
 #: keeps most of the width dense and fades slowly. The core drop is how
 #: much of the width softness takes away from the dense middle.
 PROFILE_CORE_DROP = {"tight": 0.86, "even": 0.70, "soft": 0.35}
@@ -441,8 +462,8 @@ _SNAP = {"grid": 0.0}
 _SHOW = {"visible": True}
 #: Export defaults.
 _EXPORT = {"scale": 4.0, "background": "transparent"}
-#: Whether the last render got the viewport's own frame (for «Model +
-#: annotations»); the export says so when it did not.
+#: Whether the last render got the viewport's own frame (for 'Model +
+#: annotations'); the export says so when it did not.
 _LAST = {"frame": False}
 #: Which layer new strokes land on (session state, keyed by layer id).
 _ACTIVE = {"id": None}
@@ -516,6 +537,16 @@ def _clean_stroke(raw) -> dict | None:
         width = float(raw.get("w", _PEN["width"]))
     except (TypeError, ValueError):
         width = float(_PEN["width"])
+    # Pixels per metre at the zoom the stroke was drawn at. Missing in
+    # drawings made before widths belonged to the model: None anchors
+    # the stroke at the scale it is first seen at, so it keeps the
+    # look it had and scales with the zoom from then on.
+    try:
+        width_scale = float(raw.get("ws"))
+    except (TypeError, ValueError):
+        width_scale = 0.0
+    if not 1e-6 < width_scale < 1e9:
+        width_scale = None
     try:
         fill = float(raw.get("fill", 0.0))
     except (TypeError, ValueError):
@@ -556,6 +587,7 @@ def _clean_stroke(raw) -> dict | None:
             200.0 if soft > 0.01 or str(raw.get("kind") or "") in
             ("brush", "face_contour_brush", "face_texture_brush")
             else 40.0, width)),
+        "ws": width_scale,
         "p": pts,
         "contours": contours,
         "normal": normal,
@@ -805,6 +837,8 @@ def _dump(doc) -> dict:
                 "c2": str(s.get("c2") or ""),
                 "bg": str(s.get("bg") or "off"),
                 "w": round(float(s["w"]), 2),
+                "ws": (None if not s.get("ws")
+                       else float(f"{float(s['ws']):.6g}")),
                 "kind": s["kind"],
                 "fill": round(float(s["fill"]), 3),
                 "closed": bool(s["closed"]),
@@ -838,7 +872,7 @@ def _dump(doc) -> dict:
 
 
 def _store(app, doc) -> None:
-    """Replace the document — ONE undo step (set_document_data)."""
+    """Replace the document -- ONE undo step (set_document_data)."""
     if app is None:
         return
     app.set_document_data(_dump(doc))
@@ -899,6 +933,7 @@ def _trace_spacing_px() -> float:
 
 def _append_stroke(app, scene, stroke) -> bool:
     """Add ``stroke`` to the active layer and commit it, or say why not."""
+    _stamp_width_scale(getattr(app, "viewport", None), stroke)
     doc = document(app, scene)
     layer = active_layer(doc)
     if layer["locked"] or not layer["visible"]:
@@ -911,6 +946,8 @@ def _append_stroke(app, scene, stroke) -> bool:
 
 def _append_strokes(app, scene, strokes) -> bool:
     """Add several strokes to the active layer as ONE undo step."""
+    for stroke in strokes:
+        _stamp_width_scale(getattr(app, "viewport", None), stroke)
     doc = document(app, scene)
     layer = active_layer(doc)
     if layer["locked"] or not layer["visible"]:
@@ -1313,7 +1350,8 @@ def _face_painting_stroke(outer, holes, mode: str,
 
 
 def convert_selected_faces(app, scene, mode: str,
-                           contour_tool: str | None = None):
+                           contour_tool: str | None = None,
+                           fill_contour_tool: str | None = None):
     """Paint every selected face on the active layer.
 
     Returns ``(count, error)``; the model faces are only read.
@@ -1325,18 +1363,36 @@ def convert_selected_faces(app, scene, mode: str,
     tool = str(contour_tool or default_tool or "pen").lower()
     if tool not in ("pencil", "pen", "brush"):
         return 0, "Unknown face contour tool."
+    fill_tool = str(fill_contour_tool if fill_contour_tool is not None
+                    else _FACE_CONTOUR.get("fill_tool", "none")).lower()
+    if fill_tool not in ("none", "pencil", "pen", "brush"):
+        return 0, "Unknown face fill contour tool."
     faces = _selected_face_loops(scene)
     if not faces:
         return 0, ("Select one or more model faces first, then choose "
                    "Contour, Fill or Texture.")
-    strokes = [stroke for stroke in
-               (_face_painting_stroke(outer, holes, mode, tool)
-                for outer, holes in faces) if stroke is not None]
+    strokes = []
+    for outer, holes in faces:
+        stroke = _face_painting_stroke(outer, holes, mode, tool)
+        if stroke is None:
+            continue
+        strokes.append(stroke)
+        if mode == "fill" and fill_tool != "none":
+            # The contour rides on top of its fill, as its own drawing
+            # of the chosen instrument, in the same undo step. With
+            # Fill contour None (the default) the fill stands alone,
+            # exactly as before this option existed.
+            contour = _face_painting_stroke(outer, holes, "contour",
+                                            fill_tool)
+            if contour is not None:
+                strokes.append(contour)
     if not strokes:
         return 0, "No texture marks fit inside the selected face(s)."
     if not _append_strokes(app, scene, strokes):
         return 0, "The active Croquis layer is hidden or locked."
-    return len(strokes), ""
+    if mode == "texture":
+        return len(strokes), ""
+    return len(faces), ""
 
 
 # ---------------------------------------------------------------------------
@@ -1358,7 +1414,7 @@ def _preset_path() -> str:
 
         folder = QStandardPaths.writableLocation(
             QStandardPaths.StandardLocation.AppConfigLocation)
-    except Exception:  # noqa: BLE001 — no such enum in this PySide6
+    except Exception:  # noqa: BLE001 -- no such enum in this PySide6
         folder = ""
     if not folder:
         folder = os.path.join(os.path.expanduser("~"), ".config", "ingetrazo")
@@ -1430,7 +1486,7 @@ def _clean_preset(raw) -> dict | None:
 
 
 def load_presets() -> list:
-    """The presets on disk, or an empty list — a bad file never raises."""
+    """The presets on disk, or an empty list -- a bad file never raises."""
     try:
         with open(_preset_path(), "r", encoding="utf-8") as handle:
             raw = json.load(handle)
@@ -1580,9 +1636,11 @@ def _clean_pattern_settings(kind: str, raw):
             return None
         out["color"] = color
         out["width"] = max(1.0, min(40.0, _num(raw.get("width"), 2.0)))
-        for key in ("hardness", "powder", "spread", "powder_size",
+        for key in ("powder", "spread", "powder_size",
                     "pressure", "smudge", "wobble", "taper"):
             out[key] = _fx01(raw.get(key), _PENCIL[key])
+        out["hardness"] = _nearest_pencil_grade(
+            _fx01(raw.get("hardness"), _PENCIL["hardness"]))
         out["opacity"] = max(0.05, min(1.0, _num(raw.get("opacity"), 0.9)))
     elif kind == "pen":
         color = _pattern_color(raw.get("color"), allow_none=True)
@@ -1667,11 +1725,16 @@ def _clean_pattern_settings(kind: str, raw):
             raw.get("fill_pattern"),
             raw.get("fill_pattern_angle")
             if "fill_pattern_angle" in raw else None)
+        contour = (str(raw.get("contour") or "pen")
+                   if str(raw.get("contour") or "pen") in ("pen", "none")
+                   else "pen")
         out.update({
             "kind": (str(raw.get("kind") or "line")
                      if str(raw.get("kind") or "line") in kinds else "line"),
             "sides": max(3, min(20, int(_num(raw.get("sides"), 6)))),
-            "fill": bool(raw.get("fill", False)),
+            "contour": contour,
+            # No contour only reads as a filled colour zone.
+            "fill": bool(raw.get("fill", False)) or contour == "none",
             "fill_color": fill_color, "fill2": fill2,
             "fill_grad": (str(raw.get("fill_grad") or "solid")
                           if str(raw.get("fill_grad") or "solid")
@@ -1703,6 +1766,7 @@ def pattern_data(kind: str) -> dict:
         settings = dict(_BRUSH)
     elif kind == "shape":
         settings = {"kind": _SHAPE["kind"], "sides": _SHAPE["sides"],
+                    "contour": str(_SHAPE.get("contour") or "pen"),
                     "fill": bool(_PEN["fill"]),
                     "fill_color": _PEN["fill_color"], "fill2": _PEN["fill2"],
                     "fill_grad": _PEN["fill_grad"],
@@ -1732,6 +1796,7 @@ def apply_pattern(kind: str, settings) -> bool:
     else:
         _SHAPE["kind"] = clean.pop("kind")
         _SHAPE["sides"] = clean.pop("sides")
+        _SHAPE["contour"] = clean.pop("contour", "pen")
         _PEN.update(clean)
     return True
 
@@ -1780,7 +1845,7 @@ def _project(viewport, points):
         arr = np.asarray(points, dtype=float).reshape(-1, 3)
         px, py, front = viewport.world_to_pixels(arr)
         return [(float(x), float(y), bool(f)) for x, y, f in zip(px, py, front)]
-    except Exception:  # noqa: BLE001 — the single-point path never dies
+    except Exception:  # noqa: BLE001 -- the single-point path never dies
         out = []
         for p in points:
             got = viewport._world_to_pixel(QVector3D(*p))
@@ -1789,6 +1854,103 @@ def _project(viewport, points):
             else:
                 out.append((float(got[0]), float(got[1]), True))
         return out
+
+
+def _pixels_per_metre(viewport, point):
+    """Screen pixels per world metre at ``point``, or ``None``.
+
+    Measured by projecting the point and three neighbours a small step
+    along each world axis and taking the largest singular value of
+    that Jacobian: the scale in the least foreshortened direction.
+    Zooming multiplies it exactly, orbiting leaves it alone, and a
+    stroke farther from the camera measures smaller, as a part of the
+    model should. Only ``world_to_pixels`` is trusted, the same
+    projection the painting itself uses.
+    """
+    if viewport is None or point is None:
+        return None
+    try:
+        distance = float(getattr(getattr(viewport, "camera", None),
+                                 "distance", 0.0) or 0.0)
+    except (TypeError, ValueError):
+        distance = 0.0
+    step = max(1e-4, min(1.0, distance * 0.002)) if distance > 0 else 0.01
+    probes = [point]
+    for axis in range(3):
+        for sign in (1.0, -1.0):
+            probe = list(point)
+            probe[axis] += sign * step
+            probes.append(tuple(probe))
+    try:
+        projected = _project(viewport, probes)
+    except Exception:  # noqa: BLE001 -- no projection, no scale
+        return None
+    if len(projected) != 7 or not all(got[2] for got in projected):
+        return None
+    # Central differences: perspective curvature cancels, so the
+    # scale is the true local one, not a chord of it.
+    columns = [((projected[1 + axis * 2][0]
+                 - projected[2 + axis * 2][0]) / (2.0 * step),
+                (projected[1 + axis * 2][1]
+                 - projected[2 + axis * 2][1]) / (2.0 * step))
+               for axis in range(3)]
+    a = sum(col[0] * col[0] for col in columns)
+    b = sum(col[0] * col[1] for col in columns)
+    d = sum(col[1] * col[1] for col in columns)
+    spread = math.sqrt(max(0.0, ((a - d) / 2.0) ** 2 + b * b))
+    scale = math.sqrt(max(0.0, (a + d) / 2.0 + spread))
+    return scale if 1e-6 < scale < 1e9 else None
+
+
+def _stroke_anchor_point(stroke):
+    """A representative world point of the stroke, for its depth."""
+    points = stroke.get("p") or []
+    if not points:
+        contours = stroke.get("contours") or []
+        points = contours[0] if contours else []
+    if not points:
+        return None
+    picks = [points[0], points[len(points) // 2], points[-1]]
+    return tuple(sum(point[axis] for point in picks) / len(picks)
+                 for axis in range(3))
+
+
+def _stamp_width_scale(viewport, stroke) -> None:
+    """Anchor a new stroke's pixel width to the current zoom.
+
+    The panel width stays what it was chosen as, in pixels at the
+    moment of drawing; ``ws`` remembers how many pixels a metre was
+    worth then, so later zooms scale the width with the model.
+    """
+    if stroke.get("ws"):
+        return
+    scale = _pixels_per_metre(viewport, _stroke_anchor_point(stroke))
+    if scale:
+        stroke["ws"] = scale
+
+
+def _zoom_factor(viewport, stroke, anchor: bool = False) -> float:
+    """How much wider than drawn the stroke paints at this zoom.
+
+    One at the zoom it was drawn at, two when zoomed in twice as
+    close, half when zoomed out. A stroke from before widths
+    belonged to the model has no reference: with ``anchor`` it takes
+    the scale it is first seen at, keeping its old look at that zoom
+    and scaling from then on; without, it paints as drawn.
+    """
+    scale = _pixels_per_metre(viewport, _stroke_anchor_point(stroke))
+    if not scale:
+        return 1.0
+    reference = stroke.get("ws")
+    try:
+        reference = float(reference)
+    except (TypeError, ValueError):
+        reference = 0.0
+    if not 1e-6 < reference < 1e9:
+        if anchor:
+            stroke["ws"] = scale
+        return 1.0
+    return scale / reference
 
 
 def _runs(pts):
@@ -1847,7 +2009,7 @@ def _smooth_path(pts, closed: bool, smooth: int) -> QPainterPath:
     """A single continuous path through ``pts``.
 
     Everything Croquis on model paints goes through here, which is what makes the
-    brush seamless: one path per run, round caps and joins, antialiased —
+    brush seamless: one path per run, round caps and joins, antialiased --
     no per-segment lines and no clip pattern to tile.
     """
     path = QPainterPath()
@@ -1996,8 +2158,8 @@ def _soft_shells(width: float, soft: float, alpha: float,
 
     A halo is the same path drawn a few times: the innermost shell is the
     narrowest and densest, each one outwards is wider and fainter. The
-    profile settles the falloff — «tight» keeps a bright middle and dies
-    quickly, «soft» spreads the whole width thin.
+    profile settles the falloff -- 'tight' keeps a bright middle and dies
+    quickly, 'soft' spreads the whole width thin.
 
     Shared by the viewport and the SVG export so the two agree.
     """
@@ -2017,7 +2179,7 @@ def _normalise_centre(alphas, target: float):
     """Scale the shells so the middle of the mark keeps ``target`` density.
 
     Without this a profile with more shells would also be a denser brush,
-    and choosing «diffuse» would darken the mark instead of only spreading
+    and choosing 'diffuse' would darken the mark instead of only spreading
     it. The middle is where every shell overlaps, so it is the one place
     the accumulated density can be solved for.
     """
@@ -2107,7 +2269,7 @@ def _jitter(pts, amount: float, seed: int, shell: int):
     """One shell's points, nudged: the airbrush wobble of the mark.
 
     The offsets come from the stroke's own seed, so they are the same on
-    every frame — the grain belongs to the stroke, not to the moment.
+    every frame -- the grain belongs to the stroke, not to the moment.
     """
     if amount <= 0.05 or not pts:
         return pts
@@ -2116,13 +2278,13 @@ def _jitter(pts, amount: float, seed: int, shell: int):
             for (x, y, front), (nx, ny) in zip(pts, noise)]
 
 
-def _pen_wobble_amount(stroke, width: float) -> float:
-    """Maximum screen-space amplitude for the freehand pen's slack line."""
+def _pen_wobble_amount(stroke, width: float, zoom: float = 1.0) -> float:
+    """Maximum amplitude for the freehand pen's slack line, at this zoom."""
     try:
         level = max(0.0, min(1.0, float(stroke.get("jt") or 0.0)))
     except (TypeError, ValueError):
         level = 0.0
-    return level * min(10.0, max(0.8, width * 1.25))
+    return level * min(10.0 * zoom, max(0.8, width * 1.25))
 
 
 def _pen_wobble(pts, amount: float, seed: int):
@@ -2179,7 +2341,7 @@ def _grain_dots(seed: str, count: int):
 
 def _paint_grain(painter, pts, color, width: float, alpha: float,
                  seed: str) -> None:
-    """A few faint specks around the halo — the «dust» of the brush."""
+    """A few faint specks around the halo -- the 'dust' of the brush."""
     if width < 8.0 or alpha <= 0.02 or len(pts) < 2:
         return
     dots = _grain_dots(seed, 24)
@@ -2465,7 +2627,7 @@ def _compound_path(projected_contours, smooth: int = 0) -> QPainterPath:
 
 def _paint_hatch(painter, path, color, alpha: float, pattern: str,
                  scale: float = 1.0, seed: int = 0,
-                 angle: float | None = None) -> None:
+                 angle: float | None = None, zoom: float = 1.0) -> None:
     """Paint a transparent fill-pattern texture clipped to a closed path.
 
     One painter for every texture the Fill pattern offers -- lines,
@@ -2483,7 +2645,10 @@ def _paint_hatch(painter, path, color, alpha: float, pattern: str,
     shade = QColor(color)
     shade.setAlphaF(max(0.0, min(1.0, alpha)))
     area = path.boundingRect()
-    tile = 8.0 * max(0.25, min(3.0, _num(scale, 1.0)))
+    tile = 8.0 * max(0.25, min(3.0, _num(scale, 1.0))) * zoom
+    # Zoomed far out the tile would shrink past reading and the rows
+    # would multiply without limit; the texture stops at a fine grain.
+    tile = max(tile, math.hypot(area.width(), area.height()) / 600.0)
     line_w = max(0.7, tile / 8.0)
     left, right = area.left(), area.right()
     top, bottom = area.top(), area.bottom()
@@ -2628,7 +2793,8 @@ def _pencil_segments(run, stroke, width, closed=False):
     return out
 
 
-def _paint_pencil(painter, projected, stroke, color, width, alpha):
+def _paint_pencil(painter, projected, stroke, color, width, alpha,
+                  zoom: float = 1.0):
     """A graphite mark shedding powder: smudge, broken core, loose dust."""
     closed = bool(stroke.get("closed"))
     base = _stroke_alpha(stroke, alpha)
@@ -2678,7 +2844,7 @@ def _paint_pencil(painter, projected, stroke, color, width, alpha):
         size = 0.45 + 1.15 * _fx01(stroke.get("pz"))
         painter.setPen(Qt.NoPen)
         for x, y, r, faint in _speck_points(
-                projected, max(width * 2.0, 6.0), seed, powder,
+                projected, max(width * 2.0, 6.0 * zoom), seed, powder,
                 _fx01(stroke.get("ps")), closed):
             shade = QColor(color)
             shade.setAlphaF(max(0.0, min(
@@ -2690,7 +2856,12 @@ def _paint_pencil(painter, projected, stroke, color, width, alpha):
 
 def _paint_stroke(painter, pts, stroke, scale: float = 1.0,
                   alpha: float = 1.0, extra_contours=None) -> None:
-    """Draw one stroke, optionally with multiple boolean-result contours."""
+    """Draw one stroke, optionally with multiple boolean-result contours.
+
+    ``scale`` is the zoom factor against the zoom the stroke was drawn
+    at: the width, the fill-pattern tile, the grain and the wobble all
+    grow and shrink with the model, not with the screen.
+    """
     if not pts:
         return
     painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
@@ -2708,7 +2879,7 @@ def _paint_stroke(painter, pts, stroke, scale: float = 1.0,
     if str(stroke.get("kind") or "") in (
             "free", "face_contour", "pencil", "face_texture",
             "face_contour_pencil", "face_texture_pencil"):
-        amount = _pen_wobble_amount(stroke, width)
+        amount = _pen_wobble_amount(stroke, width, scale)
         if amount > 0.05:
             seed = _hash_text(stroke.get("id") or "draft")
             projected = [_pen_wobble(contour, amount, seed + index * 7919)
@@ -2716,7 +2887,8 @@ def _paint_stroke(painter, pts, stroke, scale: float = 1.0,
             pts = projected[0]
 
     if str(stroke.get("kind") or "") in ("pencil", "face_contour_pencil", "face_texture_pencil"):
-        _paint_pencil(painter, projected, stroke, color, width, alpha)
+        _paint_pencil(painter, projected, stroke, color, width, alpha,
+                      zoom=scale)
         return
 
     fill = float(stroke.get("fill") or 0.0)
@@ -2745,7 +2917,7 @@ def _paint_stroke(painter, pts, stroke, scale: float = 1.0,
                 _paint_hatch(painter, path, fill_color, fill * alpha,
                              pattern, _num(stroke.get("fs"), 1.0),
                              _hash_text(stroke.get("id") or "draft"),
-                             pattern_angle)
+                             pattern_angle, zoom=scale)
             else:
                 painter.setBrush(_fill_brush(stroke, flat, fill * alpha,
                                              fill_color))
@@ -2786,8 +2958,10 @@ def _paint_stroke(painter, pts, stroke, scale: float = 1.0,
 
     # Passes: one line, a double rule, or sketchy overlapping strokes.
     if style == "double":
-        passes = [(-max(1.6, width * 0.72), max(0.7, width * 0.45), 1.0),
-                  (max(1.6, width * 0.72), max(0.7, width * 0.45), 1.0)]
+        passes = [(-max(1.6 * scale, width * 0.72),
+                   max(0.7, width * 0.45), 1.0),
+                  (max(1.6 * scale, width * 0.72),
+                   max(0.7, width * 0.45), 1.0)]
     elif style == "sketchy":
         passes = [(-width * 0.45, width * 0.8, 0.45),
                   (0.0, width, 0.65),
@@ -2855,7 +3029,7 @@ def _paint_stroke(painter, pts, stroke, scale: float = 1.0,
                 painter.drawPath(_smooth_path(shifted, is_closed, smooth))
     grain = _fx01(stroke.get("gr"))
     if grain > 0.01:
-        _paint_specks(painter, projected, color, max(width, 6.0),
+        _paint_specks(painter, projected, color, max(width, 6.0 * scale),
                       base_alpha, seed, grain, 0.25, closed)
 
 
@@ -2868,7 +3042,8 @@ def _paint_layers(painter, viewport, doc, scale: float = 1.0) -> None:
         for st in _visible_strokes(lay):
             contours = _stroke_world_contours(st)
             projected = [_project(viewport, contour) for contour in contours]
-            _paint_stroke(painter, projected[0], st, scale,
+            _paint_stroke(painter, projected[0], st,
+                          scale * _zoom_factor(viewport, st, anchor=True),
                           extra_contours=projected[1:])
         painter.setOpacity(1.0)
 
@@ -2935,7 +3110,8 @@ def _pick(viewport, strokes, sx, sy, skip=()):
             continue
         reach = PICK_PX
         if float(st.get("soft") or 0.0) > 0.01:
-            reach = max(PICK_PX, float(st.get("w") or 0.0) * 0.5)
+            reach = max(PICK_PX, float(st.get("w") or 0.0)
+                        * _zoom_factor(viewport, st) * 0.5)
         for contour in _stroke_world_contours(st):
             pts = _project(viewport, contour)
             for (x0, y0, f0), (x1, y1, f1) in zip(pts, pts[1:]):
@@ -2954,7 +3130,7 @@ def _pick(viewport, strokes, sx, sy, skip=()):
 def _modifiers():
     try:
         return QApplication.keyboardModifiers()
-    except Exception:  # noqa: BLE001 — no app, no modifiers
+    except Exception:  # noqa: BLE001 -- no app, no modifiers
         return Qt.KeyboardModifier.NoModifier
 
 
@@ -2985,7 +3161,7 @@ def _snap_candidates(strokes):
 
 
 def _snap_point(viewport, strokes, world):
-    """``(world, label)`` — the snapped point and what it snapped to.
+    """``(world, label)`` -- the snapped point and what it snapped to.
 
     Alt turns snapping off; the grid is tried when no vertex is close
     enough. Nothing here raises: a snap is a convenience, never a reason
@@ -3205,15 +3381,15 @@ def _fail(viewport, exc: BaseException) -> None:
 
 
 def _view_normal(viewport):
-    """The camera's view direction, or ``None`` — this never raises."""
+    """The camera's view direction, or ``None`` -- this never raises."""
     camera = getattr(viewport, "camera", None)
     if camera is None:
         return None
     try:
         return QVector3D(camera.forward())
-    except Exception:  # noqa: BLE001 — older or newer camera API
+    except Exception:  # noqa: BLE001 -- older or newer camera API
         pass
-    try:  # the orbital camera: eye = target + distance·(cp·cy, cp·sy, sp)
+    try:  # the orbital camera: eye = target + distance-(cp-cy, cp-sy, sp)
         cp = math.cos(camera.pitch)
         return QVector3D(-cp * math.cos(camera.yaw),
                          -cp * math.sin(camera.yaw),
@@ -3227,7 +3403,7 @@ def _make_sticky(viewport, tool) -> None:
 
     A tool picked from the Extensions menu is one-shot: ``on_activate`` runs
     and the viewport's tool is left alone. A pen has to stay active to
-    receive press/drag/release, so it hands itself to the viewport — and
+    receive press/drag/release, so it hands itself to the viewport -- and
     ``set_active_tool`` calls ``on_activate`` again, hence the flag.
     """
     if getattr(viewport, "active_tool", None) is tool:
@@ -3282,21 +3458,34 @@ class _StickyTool(Tool):
         self._forget()
         viewport.update()
 
-    def _forget(self) -> None:  # pragma: no cover — overridden
+    def _forget(self) -> None:  # pragma: no cover -- overridden
         pass
 
 
 def _stroke_dict(points, kind: str, closed: bool, smooth: int,
-                 turbulence: float = 0.0, normal=None) -> dict:
-    """A stroke as the document keeps it."""
+                 turbulence: float = 0.0, normal=None,
+                 outline: bool = True) -> dict:
+    """A stroke as the document keeps it.
+
+    With ``outline`` off (Shapes Contour: None) the stroke colour is
+    "none", so no outline is drawn in the viewport, PNG or SVG, and
+    the fill is forced on: the shape is only its colour zone. An
+    empty fill colour then falls back to the pen colour, as a face
+    fill does, instead of vanishing with the outline.
+    """
+    pen_color = str(_PEN["color"] or "")
+    no_outline = (not outline) or pen_color.strip().lower() == "none"
+    fallback = (str(_PEN["fill_color"] or PALETTE[0][1])
+                if pen_color.strip().lower() == "none" else pen_color)
     stroke = {
         "id": uuid.uuid4().hex[:12],
-        "c": _PEN["color"],
-        **_fill_snapshot(),
+        "c": "none" if not outline else pen_color,
+        **_fill_snapshot(fallback if no_outline else ""),
         "w": float(_PEN["width"]),
         "p": [(float(p.x()), float(p.y()), float(p.z())) for p in points],
         "kind": kind,
-        "fill": float(_PEN["fill_alpha"]) if _PEN["fill"] else 0.0,
+        "fill": (float(_PEN["fill_alpha"])
+                 if _PEN["fill"] or not outline else 0.0),
         "closed": bool(closed),
         "smooth": int(smooth),
         "soft": 0.0,
@@ -3312,7 +3501,7 @@ def _stroke_dict(points, kind: str, closed: bool, smooth: int,
 
 
 class ScribbleTool(_StickyTool):
-    """Free-hand brush: press, drag, release — one stroke, one undo step."""
+    """Free-hand brush: press, drag, release -- one stroke, one undo step."""
 
     name = "Croquis on model pen"
     description = (
@@ -3351,7 +3540,7 @@ class ScribbleTool(_StickyTool):
                             else _view_normal(ctx.viewport))
         try:
             self._add(ctx)
-        except Exception as exc:  # noqa: BLE001 — said in the status bar
+        except Exception as exc:  # noqa: BLE001 -- said in the status bar
             _fail(ctx.viewport, exc)
         ctx.viewport.update()
 
@@ -3389,7 +3578,7 @@ class ScribbleTool(_StickyTool):
                       6000)
                 viewport.update()
                 return
-        except Exception as exc:  # noqa: BLE001 — said, not swallowed
+        except Exception as exc:  # noqa: BLE001 -- said, not swallowed
             _fail(viewport, exc)
             viewport.update()
             return
@@ -3509,8 +3698,8 @@ class ScribbleBrushTool(ScribbleTool):
     """A soft brush: a halo that fades out, like a breath or dust.
 
     Deliberately not a pen with a different width. The stroke is laid down
-    as shells — narrow and dense in the middle, wider and fainter outwards
-    — so the mark has no edge and no core line, and the sample capture,
+    as shells -- narrow and dense in the middle, wider and fainter outwards
+    -- so the mark has no edge and no core line, and the sample capture,
     smoothing and undo behaviour of the pen are reused as they are.
     """
 
@@ -3579,7 +3768,7 @@ class ScribbleBrushTool(ScribbleTool):
 
 
 class ScribbleShapeTool(_StickyTool):
-    """Straight lines, arcs, rectangles, circles, polygons — with snaps."""
+    """Straight lines, arcs, rectangles, circles, polygons -- with snaps."""
 
     name = "Croquis on model shapes"
     description = (
@@ -3685,15 +3874,12 @@ class ScribbleShapeTool(_StickyTool):
                     str(_SHAPE["kind"]), pts,
                     self._normal or QVector3D(0.0, 0.0, 1.0),
                     int(_SHAPE["sides"]))
-                stroke = {
-                    "c": _PEN["color"], **_fill_snapshot(),
-                    "w": float(_PEN["width"]),
-                    "p": [(p.x(), p.y(), p.z()) for p in poly],
-                    "fill": float(_PEN["fill_alpha"]) if _PEN["fill"] else 0.0,
-                    "closed": closed, "smooth": 0,
-                }
+                stroke = _stroke_dict(
+                    poly, str(_SHAPE["kind"]), closed, 0,
+                    outline=str(_SHAPE.get("contour") or "pen") != "none")
+                stroke["id"] = "draft"  # stable seed: no preview flicker
                 _paint_stroke(painter, _project(viewport, stroke["p"]), stroke)
-            except Exception:  # noqa: BLE001 — a preview is not worth a raise
+            except Exception:  # noqa: BLE001 -- a preview is not worth a raise
                 pass
         if self._snap is not None:
             _paint_snap(painter, viewport, self._snap[0], self._snap[1])
@@ -3724,7 +3910,9 @@ class ScribbleShapeTool(_StickyTool):
         kind = str(_SHAPE["kind"])
         try:
             poly, closed = shape_points(kind, pts, normal, int(_SHAPE["sides"]))
-            stroke = _stroke_dict(poly, kind, closed, 0, normal=normal)
+            stroke = _stroke_dict(
+                poly, kind, closed, 0, normal=normal,
+                outline=str(_SHAPE.get("contour") or "pen") != "none")
             if not _append_stroke(_APP, viewport.scene, stroke):
                 _hint(viewport, "Croquis on model: this layer is hidden or locked",
                       6000)
@@ -3734,7 +3922,7 @@ class ScribbleShapeTool(_StickyTool):
             _fail(viewport, exc)
             viewport.update()
             return
-        _hint(viewport, f"Croquis on model: {kind} · "
+        _hint(viewport, f"Croquis on model: {kind} - "
                         f"{total_strokes(_APP, viewport.scene)} strokes")
         viewport.update()
 
@@ -3749,7 +3937,7 @@ class ScribbleShapeTool(_StickyTool):
 
 
 def _constrain(anchor, world, normal):
-    """Take ``world`` to the nearest 45° from ``anchor``, in the stroke plane."""
+    """Take ``world`` to the nearest 45 deg from ``anchor``, in the stroke plane."""
     u, v = _plane_basis(normal)
     ax, ay = _plane_xy(anchor, u, v, anchor)
     x, y = _plane_xy(anchor, u, v, world)
@@ -3843,6 +4031,13 @@ def _partial_erase_stroke(stroke, viewport, erase_path):
             if len(fragment) < 2:
                 continue
             replacement = dict(stroke)
+            if str(replacement.get("c") or "").strip().lower() == "none":
+                # The fragment is a line now; give it the fill colour
+                # it came from, or it would be invisible.
+                replacement["c"] = (str(replacement.get("fc") or "")
+                                    or _PEN["color"])
+                if str(replacement["c"]).strip().lower() == "none":
+                    replacement["c"] = PALETTE[0][1]
             replacement.update(
                 id=uuid.uuid4().hex[:12], p=list(fragment), contours=[],
                 kind=("free" if stroke.get("kind") == "free" else "partial"),
@@ -3852,7 +4047,7 @@ def _partial_erase_stroke(stroke, viewport, erase_path):
 
 
 class ScribbleEraserTool(_StickyTool):
-    """Erases the strokes a drag sweeps over — one undo step per gesture."""
+    """Erases the strokes a drag sweeps over -- one undo step per gesture."""
 
     name = "Croquis on model eraser"
     description = (
@@ -3875,7 +4070,7 @@ class ScribbleEraserTool(_StickyTool):
             if normal is None:
                 return None
             return (QVector3D(viewport.camera.target), normal)
-        except Exception:  # noqa: BLE001 — no camera, no plane
+        except Exception:  # noqa: BLE001 -- no camera, no plane
             return None
 
     def on_click(self, ctx: ToolContext) -> None:
@@ -3988,6 +4183,7 @@ class ScribbleEraserTool(_StickyTool):
                                    "p": stroke["p"], "fill": 0.0,
                                    "closed": stroke["closed"],
                                    "smooth": stroke["smooth"]},
+                                  _zoom_factor(viewport, stroke),
                                   extra_contours=contours[1:])
 
     # ---- Internals ---------------------------------------------------------
@@ -4025,8 +4221,8 @@ def _inside_box(x, y, left, top, right, bottom):
 def _segment_meets_box(x0, y0, x1, y1, left, top, right, bottom):
     """True when the segment touches the rectangle, even crossing it.
 
-    Liang–Barsky: the rectangle is the selection fence, and a mark counts
-    when any part of it falls inside — the way a rubber band should feel.
+    Liang-Barsky: the rectangle is the selection fence, and a mark counts
+    when any part of it falls inside -- the way a rubber band should feel.
     """
     dx, dy = x1 - x0, y1 - y0
     low, high = 0.0, 1.0
@@ -4142,7 +4338,7 @@ def _boolean_combine(strokes, operation):
 
 
 class ScribbleMoveTool(_StickyTool):
-    """Drag a mark — or, with Shift, its whole layer — where it belongs.
+    """Drag a mark -- or, with Shift, its whole layer -- where it belongs.
 
     Nothing is written until the release: the drag only previews the new
     position, so moving a sketch is one undo step and Esc puts it back.
@@ -4326,6 +4522,10 @@ class ScribbleMoveTool(_StickyTool):
             return (float(result.x()), float(result.y()), float(result.z()))
 
         for stroke in selected:
+            if mode == "scale" and stroke.get("ws"):
+                # The width is part of the drawing: scaling the
+                # geometry scales the mark with it.
+                stroke["ws"] = float(stroke["ws"]) / factor
             stroke["p"] = [moved(point) for point in stroke["p"]]
             if stroke.get("contours"):
                 stroke["contours"] = [[moved(point) for point in contour]
@@ -4372,6 +4572,7 @@ class ScribbleMoveTool(_StickyTool):
                          for contour in world_contours]
             if dragged:
                 _paint_stroke(painter, projected[0], stroke,
+                              _zoom_factor(viewport, stroke),
                               extra_contours=projected[1:])
             if not selected:
                 continue
@@ -4675,6 +4876,7 @@ class ScribblePointEditTool(_StickyTool):
         moving = bool(indices) and delta.lengthSquared() > 1e-12
         if contours and moving:
             _paint_stroke(painter, contours[0], preview,
+                          _zoom_factor(viewport, preview),
                           extra_contours=contours[1:])
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
@@ -4830,7 +5032,7 @@ def _zoom_window(viewport, bounds) -> None:
     new_target = target + shift
     try:
         floor = float(camera.min_distance(new_target))
-    except Exception:  # noqa: BLE001 — older camera API
+    except Exception:  # noqa: BLE001 -- older camera API
         floor = 0.01
     camera.target = new_target
     if hasattr(camera, "oblique_pivot"):
@@ -4903,7 +5105,7 @@ def _zoom_extents_action(app) -> None:
         return
     try:
         _zoom_extents(app, viewport)
-    except Exception as exc:  # noqa: BLE001 — surfaced in the viewport
+    except Exception as exc:  # noqa: BLE001 -- surfaced in the viewport
         _fail(viewport, exc)
 
 
@@ -4913,7 +5115,7 @@ def _zoom_object_action(app) -> None:
         return
     try:
         _zoom_object(app, viewport)
-    except Exception as exc:  # noqa: BLE001 — surfaced in the viewport
+    except Exception as exc:  # noqa: BLE001 -- surfaced in the viewport
         _fail(viewport, exc)
 
 
@@ -4948,7 +5150,7 @@ class ScribbleZoomWindowTool(_StickyTool):
         self._forget()
         try:
             _zoom_window(viewport, (x0, y0, x1, y1))
-        except Exception as exc:  # noqa: BLE001 — surfaced in the viewport
+        except Exception as exc:  # noqa: BLE001 -- surfaced in the viewport
             _fail(viewport, exc)
         viewport.update()
 
@@ -5028,7 +5230,7 @@ def _frame_ok(image) -> bool:
                 if image.pixelColor(x, y).alpha() > 0:
                     return True
         return False
-    except Exception:  # noqa: BLE001 — cannot tell: trust the picture
+    except Exception:  # noqa: BLE001 -- cannot tell: trust the picture
         return True
 
 
@@ -5045,7 +5247,7 @@ def _grab_view(viewport, app=None):
                 continue
             try:
                 got = _as_image(func())
-            except Exception:  # noqa: BLE001 — try the next name
+            except Exception:  # noqa: BLE001 -- try the next name
                 continue
             if got is not None and _frame_ok(got):
                 return got
@@ -5099,7 +5301,7 @@ def _sanitize(name: str) -> str:
 
 
 def _svg_gradient(stroke, pts, ident: str, color_name: str):
-    """``(fill value, defs)`` — a gradient when the stroke asks for one."""
+    """``(fill value, defs)`` -- a gradient when the stroke asks for one."""
     alpha = float(stroke.get("fill") or 0.0)
     second = str(stroke.get("fc2") or "")
     mode = str(stroke.get("fg") or "solid")
@@ -5135,7 +5337,8 @@ def _svg_gradient(stroke, pts, ident: str, color_name: str):
 
 def _svg_hatch_def(ident: str, color: str, pattern: str,
                    scale: float = 1.0,
-                   angle: float | None = None) -> str:
+                   angle: float | None = None,
+                   zoom: float = 1.0) -> str:
     """A small user-space SVG tile for every fill-pattern texture.
 
     The tile is drawn unrotated and turned by ``patternTransform``,
@@ -5143,7 +5346,7 @@ def _svg_hatch_def(ident: str, color: str, pattern: str,
     vertical, grid and crosshatch types through the angle alone.
     """
     pattern, angle = _migrated_fill_pattern(pattern, angle)
-    t = 8.0 * max(0.25, min(3.0, _num(scale, 1.0)))
+    t = 8.0 * max(0.25, min(3.0, _num(scale, 1.0))) * zoom
     h, q = t / 2.0, t / 4.0
     w = max(0.7, t / 8.0)
     stroke = (f'fill="none" stroke="{color}" stroke-width="{w:.2f}"')
@@ -5224,7 +5427,7 @@ def _svg_offset_paths(out, stroke, projected, color, width, alpha,
 
 def svg_text(app=None, viewport=None, scene=None, size=None,
              scale=None, background=None) -> str:
-    """The annotations as SVG — the shapes stay sharp at any zoom."""
+    """The annotations as SVG -- the shapes stay sharp at any zoom."""
     app = _APP if app is None else app
     viewport = viewport if viewport is not None else getattr(app, "viewport",
                                                              None)
@@ -5258,11 +5461,12 @@ def svg_text(app=None, viewport=None, scene=None, size=None,
                     continue
                 pts = projected[0]
                 color = _stroke_color(stroke).name()
-                width_px = max(0.5, float(stroke["w"]))
+                zoom = _zoom_factor(viewport, stroke, anchor=True)
+                width_px = max(0.5, float(stroke["w"]) * zoom)
                 if str(stroke.get("kind") or "") in (
                         "free", "face_contour", "pencil", "face_texture",
                         "face_contour_pencil", "face_texture_pencil"):
-                    amount = _pen_wobble_amount(stroke, width_px)
+                    amount = _pen_wobble_amount(stroke, width_px, zoom)
                     if amount > 0.05:
                         seed = _hash_text(stroke.get("id") or "draft")
                         projected = [
@@ -5425,7 +5629,8 @@ def svg_text(app=None, viewport=None, scene=None, size=None,
                         seed = _hash_text(stroke.get("id") or "draft")
                         size = 0.45 + 1.15 * _fx01(stroke.get("pz"))
                         for x, y, r, faint in _speck_points(
-                                projected, max(width_px * 2.0, 6.0), seed,
+                                projected, max(width_px * 2.0, 6.0 * zoom),
+                                seed,
                                 powder, _fx01(stroke.get("ps")),
                                 bool(stroke.get("closed"))):
                             out.append(
@@ -5463,7 +5668,7 @@ def svg_text(app=None, viewport=None, scene=None, size=None,
                             out.append(_svg_hatch_def(
                                 ident, fill_color, pattern,
                                 _num(stroke.get("fs"), 1.0),
-                                pattern_angle))
+                                pattern_angle, zoom=zoom))
                             out.append(
                                 f'<path d="{data}" fill="url(#{ident})" '
                                 f'fill-opacity="{fill:.3f}" '
@@ -5505,9 +5710,9 @@ def svg_text(app=None, viewport=None, scene=None, size=None,
                             base * glow * share, [0.0],
                             int(stroke["smooth"]))
                 if style == "double":
-                    passes = [(-max(1.6, width_px * 0.72),
+                    passes = [(-max(1.6 * zoom, width_px * 0.72),
                                max(0.7, width_px * 0.45), 1.0),
-                              (max(1.6, width_px * 0.72),
+                              (max(1.6 * zoom, width_px * 0.72),
                                max(0.7, width_px * 0.45), 1.0)]
                 elif style == "sketchy":
                     passes = [(-width_px * 0.45, width_px * 0.8, 0.45),
@@ -5561,7 +5766,7 @@ def svg_text(app=None, viewport=None, scene=None, size=None,
                                     f'stroke-linejoin="{join}"{dash_attr}/>')
                 if _fx01(stroke.get("gr")) > 0.01:
                     _svg_specks(out, stroke, projected, color,
-                                max(width_px, 6.0), base,
+                                max(width_px, 6.0 * zoom), base,
                                 _fx01(stroke.get("gr")), 0.25)
             out.append("</g>")
         out.append("</g>")
@@ -5717,7 +5922,7 @@ def _register_sheet(app) -> str:
 # ---------------------------------------------------------------------------
 
 def _swatch(color: str) -> QIcon:
-    """A flat colour square, or a slash for «None»."""
+    """A flat colour square, or a slash for 'None'."""
     pix = QPixmap(18, 18)
     if str(color or "").strip().lower() == "none":
         pix.fill(QColor("#ffffff"))
@@ -5751,12 +5956,12 @@ class DrawingPlaneDialog(QDialog):
         self.yaw = QDoubleSpinBox()
         self.yaw.setRange(-180.0, 180.0)
         self.yaw.setDecimals(1)
-        self.yaw.setSuffix("°")
+        self.yaw.setSuffix(" deg")
         form.addRow("Normal yaw:", self.yaw)
         self.pitch = QDoubleSpinBox()
         self.pitch.setRange(-90.0, 90.0)
         self.pitch.setDecimals(1)
-        self.pitch.setSuffix("°")
+        self.pitch.setSuffix(" deg")
         form.addRow("Normal pitch:", self.pitch)
         self.infinite = QCheckBox("Infinite plane (guide fills the view)")
         self.infinite.setChecked(True)
@@ -6006,13 +6211,13 @@ class ScribblePanel(QWidget):
 
         # ---- Presets -------------------------------------------------------
         self.presets = QComboBox()
-        self.preset_save = QPushButton("Save…")
+        self.preset_save = QPushButton("Save...")
         self.preset_save.setToolTip(
             "Store the current pen settings as a preset"
             f" (saved in {_preset_path()})")
         self.preset_save.clicked.connect(
             lambda _c=False: self._save_preset())
-        self.preset_delete = QPushButton("−")
+        self.preset_delete = QPushButton("-")
         self.preset_delete.setToolTip("Delete the selected preset")
         self.preset_delete.setEnabled(False)
         self.preset_delete.clicked.connect(
@@ -6058,9 +6263,24 @@ class ScribblePanel(QWidget):
         self.face_fill_btn.setToolTip(
             "Select model faces first: paint each face area on the "
             "active layer, holes left empty, in the fill colour, "
-            "opacity, gradient and pattern")
+            "opacity, gradient and pattern. Fill contour beside it "
+            "decides the outline: None for no contour")
         self.face_fill_btn.clicked.connect(
             lambda _c=False: self._face_to_painting("fill"))
+        self.face_fill_contour = QComboBox()
+        self.face_fill_contour.addItem("None", "none")
+        self.face_fill_contour.addItem("Pencil", "pencil")
+        self.face_fill_contour.addItem("Pen", "pen")
+        self.face_fill_contour.addItem("Brush", "brush")
+        self._select_data(self.face_fill_contour,
+                          _FACE_CONTOUR.get("fill_tool", "none"))
+        self.face_fill_contour.setToolTip(
+            "Contour around a Convert face Fill painting: None leaves "
+            "only the filled colour zone, with no outline; Pencil, "
+            "Pen or Brush draws the face contour, holes included, "
+            "over the fill with that instrument's settings")
+        self.face_fill_contour.currentIndexChanged.connect(
+            self._on_face_fill_contour)
         self.texture_tool = QComboBox()
         self.texture_tool.addItem("Pencil", "pencil")
         self.texture_tool.addItem("Pen", "pen")
@@ -6151,6 +6371,9 @@ class ScribblePanel(QWidget):
         self.pencil_width.setValue(int(round(float(_PENCIL["width"]))))
         self.pencil_width.valueChanged.connect(
             lambda v: _PENCIL.update(width=float(v)))
+        self.pencil_width.setToolTip(
+            "Width in pixels at the zoom you draw at; afterwards it "
+            "scales with the zoom, as part of the model")
         self.pencil_grade = QComboBox()
         for label, hardness in PENCIL_GRADES:
             self.pencil_grade.addItem(label, hardness)
@@ -6199,7 +6422,7 @@ class ScribblePanel(QWidget):
         self.colors.currentIndexChanged.connect(self._on_color)
         self.color_btn = QPushButton()
         self.color_btn.setFixedWidth(30)
-        self.color_btn.setToolTip("Pick any colour…")
+        self.color_btn.setToolTip("Pick any colour...")
         self.color_btn.clicked.connect(
             lambda _c=False: self._pick_color("pen"))
 
@@ -6208,6 +6431,9 @@ class ScribblePanel(QWidget):
         self.width.setSuffix(" px")
         self.width.setValue(int(_PEN["width"]))
         self.width.valueChanged.connect(self._on_width)
+        self.width.setToolTip(
+            "Width in pixels at the zoom you draw at; afterwards it "
+            "scales with the zoom, as part of the model")
 
         self.turbulence = QSpinBox()
         self.turbulence.setRange(0, 100)
@@ -6225,7 +6451,7 @@ class ScribblePanel(QWidget):
         self.brush_colors.currentIndexChanged.connect(self._on_brush_color)
         self.brush_pick = QPushButton()
         self.brush_pick.setFixedWidth(30)
-        self.brush_pick.setToolTip("Pick any brush colour…")
+        self.brush_pick.setToolTip("Pick any brush colour...")
         self.brush_pick.clicked.connect(
             lambda _c=False: self._pick_color("brush"))
 
@@ -6245,13 +6471,16 @@ class ScribblePanel(QWidget):
         self._select_data(self.brush_grad, _BRUSH["grad"])
         self.brush_grad.currentIndexChanged.connect(self._on_brush_grad)
         self.brush_grad.setToolTip(
-            "Outward takes the halo from the brush colour to «Brush 2»")
+            "Outward takes the halo from the brush colour to 'Brush 2'")
 
         self.brush_width = QSpinBox()
         self.brush_width.setRange(2, 200)
         self.brush_width.setSuffix(" px")
         self.brush_width.setValue(int(_BRUSH["width"]))
         self.brush_width.valueChanged.connect(self._on_brush_width)
+        self.brush_width.setToolTip(
+            "Width in pixels at the zoom you draw at; afterwards it "
+            "scales with the zoom, as part of the model")
 
         self.brush_soft = QSpinBox()
         self.brush_soft.setRange(0, 100)
@@ -6367,8 +6596,8 @@ class ScribblePanel(QWidget):
         self._select_data(self.shape, _SHAPE["kind"])
         self.shape.currentIndexChanged.connect(self._on_shape)
         self.shape.setToolTip(
-            "Shape outline uses the Pen colour, width and effects; "
-            "fill uses the controls below")
+            "Shape outline uses the Pen colour, width and effects "
+            "unless Contour is None; fill uses the controls below")
 
         self.sides = QSpinBox()
         self.sides.setRange(3, 20)
@@ -6378,8 +6607,23 @@ class ScribblePanel(QWidget):
             "Polygon sides: 3 triangle, 4 square, 5 pentagon, "
             "6 hexagon; only for the polygon shape")
 
+        self.shape_contour = QComboBox()
+        self.shape_contour.addItem("Pen", "pen")
+        self.shape_contour.addItem("None", "none")
+        self._select_data(self.shape_contour,
+                          _SHAPE.get("contour", "pen"))
+        self.shape_contour.setToolTip(
+            "Contour of a new shape: Pen draws the outline in the "
+            "pen colour, width and effects; None draws no outline "
+            "at all, only the filled colour zone (Filled is turned "
+            "on, since a shape with neither would be invisible)")
+        self.shape_contour.currentIndexChanged.connect(
+            self._on_shape_contour)
+
         self.filled = QCheckBox("Filled")
-        self.filled.setToolTip("Filled (lines may stay open)")
+        self.filled.setToolTip(
+            "Filled (lines may stay open). With Contour None the "
+            "fill is the whole shape, so it stays on")
         self.filled.setChecked(bool(_PEN["fill"]))
         self.filled.toggled.connect(self._on_fill)
 
@@ -6388,7 +6632,7 @@ class ScribblePanel(QWidget):
         self.fill_colors.currentIndexChanged.connect(self._on_fill_color)
         self.fill_btn = QPushButton()
         self.fill_btn.setFixedWidth(30)
-        self.fill_btn.setToolTip("Pick any fill colour…")
+        self.fill_btn.setToolTip("Pick any fill colour...")
         self.fill_btn.clicked.connect(
             lambda _c=False: self._pick_color("fill"))
 
@@ -6414,7 +6658,7 @@ class ScribblePanel(QWidget):
         self._select_data(self.fill_grad, _PEN["fill_grad"])
         self.fill_grad.currentIndexChanged.connect(self._on_fill_grad)
         self.fill_grad.setToolTip(
-            "Solid uses one colour; Linear and Radial blend into «Fill 2»")
+            "Solid uses one colour; Linear and Radial blend into 'Fill 2'")
 
         self.fill_pattern = QComboBox()
         for label, value in FILL_PATTERNS:
@@ -6485,7 +6729,7 @@ class ScribblePanel(QWidget):
 
         self.plane_combo = QComboBox()
         self.plane_combo.currentIndexChanged.connect(self._on_plane_changed)
-        self.add_plane_btn = QPushButton("New…")
+        self.add_plane_btn = QPushButton("New...")
         self.add_plane_btn.clicked.connect(lambda _c=False: self._add_plane())
         self.remove_plane_btn = QPushButton("Delete")
         self.remove_plane_btn.clicked.connect(lambda _c=False: self._remove_plane())
@@ -6520,7 +6764,7 @@ class ScribblePanel(QWidget):
         self.move_btn = QPushButton("Move")
         self.move_btn.setToolTip("Drag a mark or fence several marks to select them")
         self.move_btn.clicked.connect(lambda _c=False: self._take(ScribbleMoveTool))
-        for text, mode in (("Rotate…", "rotate"), ("Scale…", "scale"),
+        for text, mode in (("Rotate...", "rotate"), ("Scale...", "scale"),
                            ("Mirror H", "mirror_h"), ("Mirror V", "mirror_v")):
             button = QPushButton(text)
             button.setToolTip("Transform the selection in its drawing plane")
@@ -6580,7 +6824,7 @@ class ScribblePanel(QWidget):
         self.layer_buttons = []
         for text, slot, tip in (
             ("+", self._add_layer, "New layer above the active one"),
-            ("−", self._remove_layer, "Delete the active layer"),
+            ("-", self._remove_layer, "Delete the active layer"),
             ("Rename", self._rename_layer, "Rename the active layer"),
             ("Lock", self._lock_layer, "Lock or unlock the active layer"),
         ):
@@ -6588,7 +6832,7 @@ class ScribblePanel(QWidget):
             button.setToolTip(tip)
             button.clicked.connect(lambda _c=False, s=slot: s())
             self.layer_buttons.append(button)
-        self.recolor_btn = QPushButton("Recolor…")
+        self.recolor_btn = QPushButton("Recolor...")
         self.recolor_btn.setToolTip(
             "Change the outline and fill colours of selected drawings")
         self.recolor_btn.clicked.connect(
@@ -6601,8 +6845,8 @@ class ScribblePanel(QWidget):
 
         # ---- Export --------------------------------------------------------
         self.export_buttons = []
-        for text, slot in (("PNG…", self._export_png),
-                           ("SVG…", self._export_svg),
+        for text, slot in (("PNG...", self._export_png),
+                           ("SVG...", self._export_svg),
                            ("Copy", self._copy)):
             button = QPushButton(text)
             button.clicked.connect(lambda _c=False, s=slot: s())
@@ -6619,7 +6863,7 @@ class ScribblePanel(QWidget):
 
         self.export_scale = QSpinBox()
         self.export_scale.setRange(1, 4)
-        self.export_scale.setSuffix("×")
+        self.export_scale.setSuffix("x")
         self.export_scale.setValue(int(round(float(_EXPORT["scale"]))))
         self.export_scale.valueChanged.connect(self._on_export_scale)
 
@@ -6775,12 +7019,14 @@ class ScribblePanel(QWidget):
         heading("Shapes")
         trio(field("Shape:", self.shape),
              field("Polygon sides:", self.sides),
-             bare(self.filled))
-        place(field("Fill colour:", self.fill_colors, self.fill_btn), 0, 2)
-        place(field("Fill opacity:", self.fill_alpha), 2)
+             field("Contour:", self.shape_contour))
+        place(bare(self.filled), 0)
+        place(field("Fill colour:", self.fill_colors, self.fill_btn), 1, 2)
         next_row()
-        place(field("Fill 2:", self.fill2_colors, self.fill2_btn), 0, 2)
-        place(field("Fill gradient:", self.fill_grad), 2)
+        place(field("Fill opacity:", self.fill_alpha), 0)
+        place(field("Fill gradient:", self.fill_grad), 1, 2)
+        next_row()
+        place(field("Fill 2:", self.fill2_colors, self.fill2_btn), 0, 3)
         next_row()
         trio(field("Fill pattern:", self.fill_pattern),
              field("Pattern angle:", self.fill_pattern_angle),
@@ -6809,11 +7055,13 @@ class ScribblePanel(QWidget):
         # and pattern from the Shapes section above.
         heading("Convert face to painting")
         trio(field("Contour with:", self.face_contour_tool),
-             bare(self.face_contour_btn), bare(self.face_fill_btn))
+             bare(self.face_contour_btn),
+             field("Fill contour:", self.face_fill_contour))
         trio(field("Texture with:", self.texture_tool),
              field("Direction:", self.texture_angle),
              field("Spacing:", self.texture_spacing))
-        place(bare(self.face_texture_btn), 0, 3)
+        place(bare(self.face_fill_btn), 0)
+        place(bare(self.face_texture_btn), 1, 2)
         next_row()
 
         heading("Combine, transform and view")
@@ -6856,7 +7104,7 @@ class ScribblePanel(QWidget):
         try:
             self.app.viewport.measurementChanged.connect(
                 lambda *_: self._sync_state())
-        except Exception:  # noqa: BLE001 — an older viewport: the timer does
+        except Exception:  # noqa: BLE001 -- an older viewport: the timer does
             pass
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._sync_state)
@@ -6873,7 +7121,7 @@ class ScribblePanel(QWidget):
         try:
             viewport.set_active_tool(tool_class())
             viewport.setFocus()
-        except Exception as exc:  # noqa: BLE001 — said in the panel
+        except Exception as exc:  # noqa: BLE001 -- said in the panel
             self.state.setText(f"Croquis on model could not take the viewport: "
                                f"{type(exc).__name__}: {exc}")
             return
@@ -6883,34 +7131,34 @@ class ScribblePanel(QWidget):
         """Say which Croquis on model tool is active, as the document actually is."""
         try:
             tool = getattr(self.app.viewport, "active_tool", None)
-        except Exception:  # noqa: BLE001 — a tab closing, a window gone
+        except Exception:  # noqa: BLE001 -- a tab closing, a window gone
             return
         kind = type(tool).__name__ if tool is not None else ""
         if kind == "ScribbleSelectTool":
-            text = "Selection ready — click a mark or drag a fence first."
+            text = "Selection ready -- click a mark or drag a fence first."
         elif kind == "ScribblePencilTool":
             text = ("Pencil ready - press, drag and release; the graphite "
                     "sheds a little powder along the mark.")
         elif kind == "ScribbleTool":
-            text = "Pen ready — press, drag and release over the model."
+            text = "Pen ready -- press, drag and release over the model."
         elif kind == "ScribbleBrushTool":
-            text = (f"Brush ready — a soft halo, {int(_BRUSH['width'])} px, "
+            text = (f"Brush ready -- a soft halo, {int(_BRUSH['width'])} px, "
                     f"{int(round(float(_BRUSH['soft']) * 100))}% soft.")
         elif kind == "ScribbleShapeTool":
-            text = f"Shapes ready — {_SHAPE['kind']}."
+            text = f"Shapes ready -- {_SHAPE['kind']}."
         elif kind == "ScribbleEraserTool":
-            text = ("Partial eraser ready — drag to cut a segment."
+            text = ("Partial eraser ready -- drag to cut a segment."
                     if _ERASER_MODE["partial"]
-                    else "Eraser ready — drag over annotations to remove strokes.")
+                    else "Eraser ready -- drag over annotations to remove strokes.")
         elif kind == "ScribbleMoveTool":
-            text = ("Move ready — drag a mark or fence a selection; use the "
+            text = ("Move ready -- drag a mark or fence a selection; use the "
                     "Transform and Combine controls for selected marks.")
         elif kind == "ScribblePointEditTool":
-            text = ("Edit Points ready — select one drawing in Layers, drag a "
+            text = ("Edit Points ready -- select one drawing in Layers, drag a "
                     "window over its points, then drag again to move them. "
                     "Shift-drag adds points.")
         elif kind == "ScribbleZoomWindowTool":
-            text = "Zoom Window ready — drag a rectangle in the viewport."
+            text = "Zoom Window ready -- drag a rectangle in the viewport."
         else:
             text = ("No Croquis on model tool in the hand: press Selection, "
                     "Pencil, Pen, Brush, Shapes, Erase, Move or Zoom Window.")
@@ -6939,6 +7187,11 @@ class ScribblePanel(QWidget):
                                  else "pen")
         self._sync_face_contour_tip()
 
+    def _on_face_fill_contour(self, _index: int) -> None:
+        tool = str(self.face_fill_contour.currentData() or "none")
+        _FACE_CONTOUR["fill_tool"] = (
+            tool if tool in ("none", "pencil", "pen", "brush") else "none")
+
     def _on_texture_tool(self, _index: int) -> None:
         tool = str(self.texture_tool.currentData() or "pen")
         _TEXTURE["tool"] = (tool if tool in ("pencil", "pen", "brush")
@@ -6958,7 +7211,8 @@ class ScribblePanel(QWidget):
             tool = (_TEXTURE["tool"] if mode == "texture"
                     else _FACE_CONTOUR["tool"])
             count, error = convert_selected_faces(
-                self.app, scene, mode, tool)
+                self.app, scene, mode, tool,
+                fill_contour_tool=_FACE_CONTOUR.get("fill_tool", "none"))
         except Exception as exc:  # noqa: BLE001 - said in the panel
             self.sheet_note.setText(
                 f"Could not paint the selected faces: "
@@ -6969,8 +7223,15 @@ class ScribblePanel(QWidget):
             return
         viewport.update()
         self.refresh()
-        what = (f"a contour with the {_FACE_CONTOUR['tool']}"
-                if mode == "contour" else "a fill")
+        if mode == "contour":
+            what = f"a contour with the {_FACE_CONTOUR['tool']}"
+        elif mode == "texture":
+            what = f"a texture with the {_TEXTURE['tool']}"
+        elif _FACE_CONTOUR.get("fill_tool", "none") == "none":
+            what = "a fill with no contour"
+        else:
+            what = (f"a fill with a {_FACE_CONTOUR['fill_tool']} "
+                    "contour")
         self.sheet_note.setText(
             f"Painted {count} face{'s' if count != 1 else ''} as "
             f"{what} on the active layer.")
@@ -6978,7 +7239,7 @@ class ScribblePanel(QWidget):
     def _zoom_extents(self) -> None:
         try:
             _zoom_extents(self.app, self.app.viewport)
-        except Exception as exc:  # noqa: BLE001 — surfaced in the viewport
+        except Exception as exc:  # noqa: BLE001 -- surfaced in the viewport
             _fail(self.app.viewport, exc)
 
     def _zoom_object(self) -> None:
@@ -7004,19 +7265,20 @@ class ScribblePanel(QWidget):
             self.sheet_note.setText("Unlock the selected layer(s) before recoloring.")
             return
         color = QColorDialog.getColor(
-            QColor(_PEN["color"]), self, "Croquis on model — recolor")
+            QColor(_PEN["color"]), self, "Croquis on model -- recolor")
         if not color.isValid():
             return
         replacement = color.name()
         for _layer, stroke in selected:
-            stroke["c"] = replacement
+            if str(stroke.get("c") or "").strip().lower() != "none":
+                stroke["c"] = replacement
             stroke["fc"] = replacement
             stroke["fc2"] = replacement
             if stroke.get("c2"):
                 stroke["c2"] = replacement
         try:
             _store(self.app, doc)
-        except Exception as exc:  # noqa: BLE001 — reported in the panel
+        except Exception as exc:  # noqa: BLE001 -- reported in the panel
             self.sheet_note.setText(
                 f"Could not recolor the selected drawings: "
                 f"{type(exc).__name__}: {exc}")
@@ -7033,7 +7295,7 @@ class ScribblePanel(QWidget):
             return
         answer = QMessageBox.question(
             self, "Croquis on model",
-            f"Erase every annotation of «{layer['name']}»?")
+            f"Erase every annotation of '{layer['name']}'?")
         if answer != QMessageBox.StandardButton.Yes:
             return
         layer["strokes"] = []
@@ -7198,7 +7460,7 @@ class ScribblePanel(QWidget):
             return
         answer = QMessageBox.question(
             self, "Croquis on model",
-            f"Delete «{layer['name']}» and its "
+            f"Delete '{layer['name']}' and its "
             f"{len(layer['strokes'])} strokes?")
         if answer != QMessageBox.StandardButton.Yes:
             return
@@ -7501,7 +7763,7 @@ class ScribblePanel(QWidget):
             combo.blockSignals(False)
 
     def _set_combo_color(self, combo, value: str) -> None:
-        """Show ``value`` in ``combo``, adding it as «Custom» when new."""
+        """Show ``value`` in ``combo``, adding it as 'Custom' when new."""
         combo.blockSignals(True)
         try:
             index = combo.findData(value)
@@ -7546,7 +7808,7 @@ class ScribblePanel(QWidget):
             combo = self.brush2_colors
         if not current.isValid():
             current = QColor(PALETTE[0][1])
-        got = QColorDialog.getColor(current, self, "Croquis on model — colour")
+        got = QColorDialog.getColor(current, self, "Croquis on model -- colour")
         if not got.isValid():
             return
         if which == "pencil":
@@ -7677,7 +7939,7 @@ class ScribblePanel(QWidget):
         self.presets.blockSignals(True)
         try:
             self.presets.clear()
-            self.presets.addItem("— no preset —", "")
+            self.presets.addItem("-- no preset --", "")
             for preset in presets():
                 self.presets.addItem(preset["name"], preset["name"])
                 self.presets.setItemData(self.presets.count() - 1,
@@ -7712,7 +7974,7 @@ class ScribblePanel(QWidget):
             items.append(new)
         error = save_presets(items)
         if error:
-            self.sheet_note.setText(f"Presets: could not save — {error}")
+            self.sheet_note.setText(f"Presets: could not save -- {error}")
             return
         self._rebuild_presets()
         self._select_data(self.presets, name)
@@ -7725,7 +7987,7 @@ class ScribblePanel(QWidget):
         items = [p for p in presets() if p["name"] != name]
         error = save_presets(items)
         if error:
-            self.sheet_note.setText(f"Presets: could not save — {error}")
+            self.sheet_note.setText(f"Presets: could not save -- {error}")
         self._rebuild_presets()
 
     def _sync_controls(self) -> None:
@@ -7746,6 +8008,8 @@ class ScribblePanel(QWidget):
             int(round(float(_PEN["fill_pattern_angle"]))))
         self.width.setValue(int(round(float(_PEN["width"]))))
         self.turbulence.setValue(int(round(float(_PEN["turbulence"]) * 100)))
+        if str(_SHAPE.get("contour") or "pen") == "none":
+            _PEN["fill"] = True
         self.filled.setChecked(bool(_PEN["fill"]))
         self.fill_alpha.setValue(int(round(float(_PEN["fill_alpha"]) * 100)))
         self._select_data(self.pen_style, _PEN["style"])
@@ -7760,6 +8024,7 @@ class ScribblePanel(QWidget):
         # Pencil, Brush and Shapes too, so an imported pattern shows.
         self._set_combo_color(self.pencil_colors, _PENCIL["color"])
         self.pencil_width.setValue(int(round(float(_PENCIL["width"]))))
+        _PENCIL["hardness"] = _nearest_pencil_grade(_PENCIL["hardness"])
         self._select_data(self.pencil_grade, float(_PENCIL["hardness"]))
         for spin, key in ((self.pencil_powder, "powder"),
                           (self.pencil_spread, "spread"),
@@ -7789,6 +8054,8 @@ class ScribblePanel(QWidget):
             spin.setValue(int(round(float(_BRUSH[key]) * 100)))
         self._select_data(self.shape, _SHAPE["kind"])
         self.sides.setValue(int(_SHAPE["sides"]))
+        self._select_data(self.shape_contour,
+                          _SHAPE.get("contour", "pen"))
         self._sync_swatches()
 
     def _on_width(self, value: int) -> None:
@@ -7807,7 +8074,20 @@ class ScribblePanel(QWidget):
     def _on_sides(self, value: int) -> None:
         _SHAPE["sides"] = int(value)
 
+    def _on_shape_contour(self, _index: int) -> None:
+        value = str(self.shape_contour.currentData() or "pen")
+        _SHAPE["contour"] = value if value in ("pen", "none") else "pen"
+        if _SHAPE["contour"] == "none" and not _PEN["fill"]:
+            # No outline and no fill would be an invisible shape.
+            _PEN["fill"] = True
+            self.filled.setChecked(True)
+
     def _on_fill(self, on: bool) -> None:
+        if not on and str(_SHAPE.get("contour") or "pen") == "none":
+            # Turning the fill off brings the pen contour back, so
+            # the next shape is never invisible.
+            _SHAPE["contour"] = "pen"
+            self._select_data(self.shape_contour, "pen")
         _PEN["fill"] = bool(on)
 
     def _on_grid(self, _index: int) -> None:
@@ -8011,66 +8291,67 @@ def setup(app) -> None:
             tip="Free-hand and geometric annotation over the model, with "
                 "layers and image export.")
         app.add_menu_action(
-            "Croquis on model — Pencil",
+            "Croquis on model -- Pencil",
             lambda: _take_tool(app, ScribblePencilTool),
             tip="Graphite free-hand line that sheds a little powder.")
         app.add_menu_action(
-            "Croquis on model — Pen", lambda: _take_tool(app, ScribbleTool),
+            "Croquis on model -- Pen", lambda: _take_tool(app, ScribbleTool),
             tip="Free-hand line over the model.")
         app.add_menu_action(
-            "Croquis on model — Brush", lambda: _take_tool(app, ScribbleBrushTool),
+            "Croquis on model -- Brush", lambda: _take_tool(app, ScribbleBrushTool),
             tip="A soft halo that fades out, like a breath or dust.")
         app.add_menu_action(
-            "Croquis on model — Shapes", lambda: _take_tool(app, ScribbleShapeTool),
+            "Croquis on model -- Shapes", lambda: _take_tool(app, ScribbleShapeTool),
             tip="Lines, arcs, rectangles, circles and polygons, with snaps.")
         app.add_menu_action(
-            "Croquis on model — Eraser", lambda: _take_tool(app, ScribbleEraserTool),
+            "Croquis on model -- Eraser", lambda: _take_tool(app, ScribbleEraserTool),
             tip="Erase the annotations you sweep over.")
         app.add_menu_action(
-            "Croquis on model — Move",
+            "Croquis on model -- Move",
             lambda: _take_tool(app, ScribbleMoveTool),
             tip="Drag a mark, or fence several, and move them together.")
         app.add_menu_action(
-            "Croquis on model — Face contour painting (pencil)",
+            "Croquis on model -- Face contour painting (pencil)",
             lambda: _face_painting_action(app, "contour", "pencil"),
             tip="Paint the contour of the selected model faces with the pencil.")
         app.add_menu_action(
-            "Croquis on model — Face contour painting (pen)",
+            "Croquis on model -- Face contour painting (pen)",
             lambda: _face_painting_action(app, "contour", "pen"),
             tip="Paint the contour of the selected model faces with the pen.")
         app.add_menu_action(
-            "Croquis on model — Face contour painting (brush)",
+            "Croquis on model -- Face contour painting (brush)",
             lambda: _face_painting_action(app, "contour", "brush"),
             tip="Paint the contour of the selected model faces with the brush.")
         app.add_menu_action(
-            "Croquis on model — Face fill painting",
+            "Croquis on model -- Face fill painting",
             lambda: _face_painting_action(app, "fill"),
-            tip="Paint the area of the selected model faces.")
+            tip="Paint the area of the selected model faces, with the "
+                "panel Fill contour (None for no outline).")
         for tool in ("pencil", "pen", "brush"):
             app.add_menu_action(
-                f"Croquis on model — Face texture painting ({tool})",
+                f"Croquis on model -- Face texture painting ({tool})",
                 lambda _t=tool: _face_painting_action(app, "texture", _t),
                 tip="Paint directional texture marks inside the selected "
                     "model faces, at the panel angle and spacing.")
         app.add_menu_action(
-            "Croquis on model — Edit Points",
+            "Croquis on model -- Edit Points",
             lambda: _take_tool(app, ScribblePointEditTool),
             tip="Window-select points on one drawing and drag to move them.")
         app.add_menu_action(
-            "Croquis on model — Zoom Extents",
+            "Croquis on model -- Zoom Extents",
             lambda: _zoom_extents_action(app),
             tip="Frame all visible Croquis annotations.")
         app.add_menu_action(
-            "Croquis on model — Zoom Object",
+            "Croquis on model -- Zoom Object",
             lambda: _zoom_object_action(app),
             tip="Frame the selected Croquis drawing(s).")
         app.add_menu_action(
-            "Croquis on model — Zoom Window",
+            "Croquis on model -- Zoom Window",
             lambda: _take_tool(app, ScribbleZoomWindowTool),
             tip="Drag a viewport rectangle to zoom into it.")
         app.add_menu_action(
-            "Croquis on model — Export PNG…", lambda: export_png(app),
+            "Croquis on model -- Export PNG...", lambda: export_png(app),
             tip="Write the annotations to a PNG image.")
         app.add_menu_action(
-            "Croquis on model — Export SVG…", lambda: export_svg(app),
+            "Croquis on model -- Export SVG...", lambda: export_svg(app),
             tip="Write the annotations to an SVG drawing.")
