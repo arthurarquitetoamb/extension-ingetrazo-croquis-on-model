@@ -7,7 +7,7 @@ Strokes are stored in the project in world coordinates. Each stroke is drawn
 on the plane facing the camera at the point where it began, so the marks stay
 with the model as you orbit the view.
 
-<img width="235" height="339" alt="croquis" src="https://github.com/user-attachments/assets/801b941e-8c22-463c-955d-2e916aa9befa" />
+<img width="1904" height="1120" alt="Croquis" src="https://github.com/user-attachments/assets/34f335c9-4b62-49f1-95c9-4b9dcccba140" />
 
 
 ## Why freehand drawing in a modeling environment?
