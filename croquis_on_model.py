@@ -27,12 +27,12 @@ What it gives you:
 * **Croquis on model pen** -- press, drag, release: one stroke, one undo step. The
   brush is drawn as one continuous, antialiased path (a Catmull-Rom curve
   through the samples), so it is smooth end to end:   no dashes, no clipping pattern, no seams where two segments meet.
-* **Croquis on model brush** -- a tool of its own, not a pen setting: a soft halo
-  that fades to nothing, like a breath or a cloud of dust. No edge, no
-  core line; the widest, faintest shell is the outer limit of the mark.
-  A jitter control nudges each shell apart, so the mark reads as airbrush
-  instead of a uniform band -- and the wobble is fixed per stroke, so it
-  never shimmers as you orbit.
+* **Croquis on model brush** -- a tool of its own, not a pen setting: a soft
+  wash of overlapping tones analogous to the brush colour, denser in the
+  middle, thinning past the edges and dissolving at open ends. No edge
+  and no core line. Softness, profile and jitter shape how the wash
+  spreads, and its lay is fixed per stroke, so it never shimmers as
+  you orbit.
 * **Croquis on model shapes** -- straight lines, polylines, rectangles, ellipses,
   circles, three-point arcs, regular polygons and stars, all on the plane
   you start them on, all with snapping (stroke ends, shape centres, a grid
@@ -58,7 +58,7 @@ What it gives you:
   double or sketchy), cap and join, opacity, tapered ends, grain, width
   variation and glow for the pen; tip shape, texture (smooth, grain,
   splatter, dry bristle or watercolor), scatter, grain, bristles, edge
-  darkening and tapered ends for the brush. Effects are stored per stroke,
+  darkening and tapered ends shape the brush wash. Effects are stored per stroke,
   so old drawings keep the look they were made with, and a face contour
   assumes the effects of the instrument chosen for it.
 * **Croquis on model eraser** -- drag over strokes; they go on release, together.
@@ -87,6 +87,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import random
 import time
 import uuid
 
@@ -274,7 +275,7 @@ def _nearest_pencil_grade(value) -> float:
                key=lambda grade: abs(grade - hardness))
 #: The shapes tool's own settings.
 _SHAPE = {"kind": "line", "sides": 6, "contour": "pen"}  # pen or none
-#: The brush: a soft halo, kept apart from the pen on purpose.
+#: The brush: a soft wash, kept apart from the pen on purpose.
 _BRUSH = {"color": "#3f7fd1", "width": 34.0, "soft": 0.75, "alpha": 0.55,
           "profile": "even", "jitter": 0.30,
           "color2": "", "grad": "off",
@@ -295,7 +296,7 @@ FILL_GRADIENTS = (
     ("Linear", "linear"),
     ("Radial", "radial"),
 )
-#: How the halo is coloured: one colour, or from the middle outwards.
+#: How the wash is coloured: one colour family, or outwards to Brush 2.
 BRUSH_GRADIENTS = (
     ("Off", "off"),
     ("Outward", "out"),
@@ -439,23 +440,23 @@ def _fill_snapshot(fallback_color: str = "") -> dict:
                                 _num(_PEN.get("fill_pattern_scale"), 1.0)))}
 
 
-#: How the halo falls away. The profile decides how much of the width stays
-#: dense at full softness, how fast each shell outwards fades, and how many
-#: shells it takes to get there.
+#: How the wash falls away. The profile decides how far it reaches past
+#: the brush width, how strongly it deposits, and how round or elongated
+#: each soft patch of tone is.
 PROFILES = (
     ("Concentrated", "tight"),
     ("Balanced", "even"),
     ("Diffuse", "soft"),
 )
-#: 'Concentrated' keeps a narrow dense middle and dies quickly; 'diffuse'
-#: keeps most of the width dense and fades slowly. The core drop is how
-#: much of the width softness takes away from the dense middle.
-PROFILE_CORE_DROP = {"tight": 0.86, "even": 0.70, "soft": 0.35}
-PROFILE_DECAY = {"tight": 0.48, "even": 0.58, "soft": 0.67}
-#: Enough shells that the steps between them stop being visible: each one
-#: is a ring of constant transparency, and too few read as banding.
-PROFILE_STEPS = {"tight": 9, "even": 12, "soft": 16}
-PROFILE_NAMES = frozenset(PROFILE_CORE_DROP)
+#: 'Concentrated' keeps a narrower, stronger middle and dies quickly;
+#: 'diffuse' spreads wider, weaker and rounder. Balanced is neutral:
+#: at the opening brush settings it lays the wash as designed.
+PROFILE_WASH = {
+    "tight": {"reach": 0.86, "alpha": 1.10, "rx": 1.08, "ry": 0.82},
+    "even": {"reach": 1.0, "alpha": 1.0, "rx": 1.0, "ry": 1.0},
+    "soft": {"reach": 1.10, "alpha": 0.88, "rx": 1.04, "ry": 1.18},
+}
+PROFILE_NAMES = frozenset(PROFILE_WASH)
 #: Snapping.
 _SNAP = {"grid": 0.0}
 #: Whether the annotations are drawn at all.
@@ -2068,18 +2069,6 @@ def _mix_colors(first: QColor, second: QColor, t: float) -> QColor:
                   int(round(first.blue() * (1 - t) + second.blue() * t)))
 
 
-def _shell_color(stroke, base, shell: int, total: int) -> QColor:
-    """A shell's colour: the brush colour, or a blend towards the second."""
-    first = QColor(base)
-    second = str(stroke.get("c2") or "")
-    if str(stroke.get("bg") or "off") != "out" or not second or total < 2:
-        return first
-    other = QColor(second)
-    if not other.isValid():
-        return first
-    return _mix_colors(first, other, shell / (total - 1.0))
-
-
 def _gradient_geometry(stroke, x0, x1, y0, y1):
     """Gradient endpoints/centre and midpoint stop for a fill.
 
@@ -2152,56 +2141,315 @@ def _stroke_alpha(stroke, alpha: float = 1.0) -> float:
     return max(0.0, min(1.0, value * alpha))
 
 
-def _soft_shells(width: float, soft: float, alpha: float,
-                 profile: str = "even"):
-    """``[(width_px, alpha), ...]`` from the dense middle out to the haze.
+BRUSH_KINDS = frozenset(
+    ("brush", "face_contour_brush", "face_texture_brush"))
 
-    A halo is the same path drawn a few times: the innermost shell is the
-    narrowest and densest, each one outwards is wider and fainter. The
-    profile settles the falloff -- 'tight' keeps a bright middle and dies
-    quickly, 'soft' spreads the whole width thin.
 
-    Shared by the viewport and the SVG export so the two agree.
+def _is_brush_stroke(stroke) -> bool:
+    """Whether a stroke paints with the brush wash.
+
+    The kind decides for new strokes, so Softness 0 is still a brush
+    (a denser, narrower wash, never a pen line). A positive softness
+    also decides, which keeps fragments of an older brush stroke --
+    whose kind became "partial" when cut -- painting as brush.
     """
-    name = profile if profile in PROFILE_NAMES else "even"
-    steps = PROFILE_STEPS[name]
-    soft = max(0.0, min(1.0, soft))
-    core = width * (1.0 - PROFILE_CORE_DROP[name] * soft)
-    decay = PROFILE_DECAY[name]
-    fractions = [i / (steps - 1.0) for i in range(steps)]
-    alphas = _normalise_centre([alpha * (decay ** i) for i in range(steps)],
-                               alpha)
-    return [(core + (width - core) * t, a)
-            for t, a in zip(fractions, alphas)]
+    return (str(stroke.get("kind") or "") in BRUSH_KINDS
+            or float(stroke.get("soft") or 0.0) > 0.01)
 
 
-def _normalise_centre(alphas, target: float):
-    """Scale the shells so the middle of the mark keeps ``target`` density.
+def _brush_wash_params(stroke) -> dict:
+    """The brush controls read as one soft analogous-tone wash.
 
-    Without this a profile with more shells would also be a denser brush,
-    and choosing 'diffuse' would darken the mark instead of only spreading
-    it. The middle is where every shell overlaps, so it is the one place
-    the accumulated density can be solved for.
+    The panel keeps speaking brush -- colour, Brush 2, gradient, size,
+    softness, profile, jitter, opacity, tip, texture, scatter, grain,
+    bristles, edge darkening and taper -- and those same settings lay
+    overlapping soft patches of tone analogous to the brush colour:
+    denser in the middle, thinning past the edges, dissolving at open
+    ends, with no edge, no core line and no specks. At the opening
+    settings (Softness 75, Jitter 30, Balanced, Smooth, Round) the
+    wash opens at the designed density, patch size, spread and tone
+    variation; every control then moves it in the direction its name
+    promises:
+
+    * Softness: larger, rounder, paler patches that spread further.
+    * Jitter: how far each patch strays and turns from the path.
+    * Profile: Concentrated narrower and stronger, Diffuse wider,
+      weaker and rounder.
+    * Tip: Round neutral, Flat wider and thinner, Chisel thinner
+      still and turned 35 degrees.
+    * Texture: Grain more and smaller patches with stronger tone
+      play, Splatter thrown further out, Dry bristle elongated along
+      the stroke, Watercolor larger and rounder with darkened edges.
+    * Scatter: reach past the brush width. Grain: density, patch
+      size and tone variation. Bristles: elongation along the path.
+      Edge darkening: patches near the sides darken and strengthen,
+      like pooling. Taper: open ends pinch and dissolve sooner.
+    * Gradient Outward: patches blend from the brush colour in the
+      middle to Brush 2 toward the sides, tones staying analogous
+      to whichever colour a patch has reached.
     """
-    if not alphas or target <= 0.004:
-        return alphas
-    low, high = 0.05, 4.0
-    for _ in range(18):
-        middle = (low + high) / 2.0
-        kept = 1.0
-        for value in alphas:
-            kept *= 1.0 - min(1.0, value * middle)
-        if 1.0 - kept < target:
-            low = middle
-        else:
-            high = middle
-    scale = (low + high) / 2.0
-    return [min(1.0, value * scale) for value in alphas]
+    soft = _fx01(stroke.get("soft"), 0.75)
+    jitter = _fx01(stroke.get("jt"), 0.30)
+    texture = str(stroke.get("tx") or "smooth")
+    if texture not in BRUSH_TEXTURE_NAMES:
+        texture = "smooth"
+    tip = str(stroke.get("tip") or "round")
+    if tip not in BRUSH_TIP_NAMES:
+        tip = "round"
+    scatter = max(_fx01(stroke.get("sc")),
+                  0.65 if texture == "splatter" else 0.0)
+    grain = max(_fx01(stroke.get("gr")),
+                0.55 if texture == "grain" else 0.0,
+                0.80 if texture == "splatter" else 0.0)
+    bristle = max(_fx01(stroke.get("br")),
+                  0.75 if texture == "dry" else 0.0)
+    edge = max(_fx01(stroke.get("ed")),
+               0.75 if texture == "watercolor" else 0.0)
+    profile = PROFILE_WASH.get(str(stroke.get("pf") or "even"),
+                               PROFILE_WASH["even"])
+    # Calibrated so the opening brush lays the designed wash:
+    # density 0.71, patch size 0.45, spread 0.50, tone variation 0.60.
+    density = 0.45 + 0.35 * soft + 0.25 * grain
+    if texture == "splatter":
+        density -= 0.12
+    patch_size = (0.15 + 0.40 * soft) * (1.0 - 0.35 * grain)
+    if texture == "watercolor":
+        patch_size *= 1.25
+    spread = 0.35 + 0.50 * jitter
+    variation = 0.30 + 0.40 * soft + 0.30 * grain
+    reach = ((0.80 + 0.50 * spread) * profile["reach"]
+             * (1.0 + 0.60 * scatter))
+    side_sigma = 0.42 * (0.70 + 1.0 * jitter) * (1.0 + 0.50 * scatter)
+    angle_jitter = 0.22 * (0.70 + 1.0 * jitter) * (1.0 - 0.60 * bristle)
+    alpha_scale = profile["alpha"] * (1.15 - 0.35 * soft)
+    rx_scale = profile["rx"] * (1.0 + 0.80 * bristle)
+    ry_scale = (profile["ry"] * (0.82 + 0.24 * soft)
+                * (1.0 - 0.45 * bristle))
+    if texture == "watercolor":
+        ry_scale *= 1.15
+    angle_offset = 0.0
+    if tip == "flat":
+        rx_scale *= 1.25
+        ry_scale *= 0.55
+        angle_jitter *= 0.35
+    elif tip == "chisel":
+        rx_scale *= 1.35
+        ry_scale *= 0.38
+        angle_jitter *= 0.35
+        angle_offset = math.radians(35.0)
+    return {
+        "density": max(0.0, min(1.0, density)),
+        "patch_size": max(0.05, min(1.0, patch_size)),
+        "spread": max(0.0, min(1.0, spread)),
+        "variation": max(0.0, min(1.0, variation)),
+        "reach": reach,
+        "side_sigma": side_sigma,
+        "angle_jitter": max(0.0, angle_jitter),
+        "alpha_scale": alpha_scale,
+        "rx_scale": rx_scale,
+        "ry_scale": max(0.05, ry_scale),
+        "angle_offset": angle_offset,
+        "edge": edge,
+        "taper": _fx01(stroke.get("tp")),
+        "scatter": scatter,
+        "grain": grain,
+    }
 
 
-#: Specks, memoised per seed: a stroke's dust must not shimmer every frame.
-_GRAIN: dict = {"key": None, "dots": []}
-#: The wobble of each shell, memoised: a stroke keeps the same grain.
+def _brush_pick_reach(stroke, width: float) -> float:
+    """How far from the path the visible wash can be picked."""
+    params = _brush_wash_params(stroke)
+    return max(PICK_PX, width * (0.45 + 0.30 * params["spread"]
+                                 + 0.35 * params["scatter"]))
+
+
+def _brush_segments(run, closed=False):
+    """``(segments, total)`` for one run of projected points."""
+    pts = [(float(x), float(y)) for x, y, _front in run]
+    if closed and len(pts) > 2 and math.hypot(
+            pts[0][0] - pts[-1][0], pts[0][1] - pts[-1][1]) > 1e-9:
+        pts = pts + [pts[0]]
+    segments, total = [], 0.0
+    for a, b in zip(pts, pts[1:]):
+        length = math.hypot(b[0] - a[0], b[1] - a[1])
+        if length <= 1e-9:
+            continue
+        segments.append((a, b, length, total))
+        total += length
+    return segments, total
+
+
+def _brush_sample(segments, total, dist):
+    """Centre point and tangent at one distance along a run."""
+    dist = max(0.0, min(total, dist))
+    seg = segments[-1]
+    for item in segments:
+        if item[3] + item[2] >= dist:
+            seg = item
+            break
+    a, b, length, start = seg
+    t = (dist - start) / length if length > 0 else 0.0
+    return ((a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t),
+            ((b[0] - a[0]) / length, (b[1] - a[1]) / length))
+
+
+def _brush_wash_geometry(contours, stroke, width: float,
+                         alpha: float = 1.0, closed: bool = False):
+    """Soft patches of analogous tone for one brush stroke.
+
+    Each patch is ``(x, y, rx, ry, angle, alpha, tone, blend,
+    darken)``: an elongated soft ellipse whose colour strays in hue
+    at most about 24 degrees from the brush colour (or, with Gradient
+    Outward, from the colour it has blended to toward Brush 2).
+    Patches crowd along the path at stations spaced by the brush
+    width, so the count follows length over width and zooming --
+    which scales both -- keeps the same coverage, only larger. The
+    seed is the stroke id and stations are laid from the start, so
+    the wash is the same on every frame, does not shimmer while
+    orbiting, and does not reshuffle while the stroke is being drawn.
+    Alphas already carry the brush opacity and the layer opacity, so
+    the viewport painter and the SVG export lay the exact same wash.
+    """
+    params = _brush_wash_params(stroke)
+    base = _stroke_alpha(stroke, alpha)
+    width = max(1.0, float(width))
+    seed = _hash_text(stroke.get("id") or "draft")
+    rng = random.Random((seed ^ 0xB0057) & 0x7FFFFFFF)
+    density = params["density"]
+    size_scale = 0.65 + 1.05 * params["patch_size"]
+    patches = []
+    for contour in contours:
+        for run in _runs(contour):
+            run_closed = bool(closed and len(run) == len(contour)
+                              and len(run) > 2)
+            segments, total = _brush_segments(run, run_closed)
+            if not segments or total < 1.0:
+                if run:
+                    # A tap: one soft patch where the brush touched.
+                    x, y = float(run[0][0]), float(run[0][1])
+                    patches.append((
+                        x, y, width * size_scale * 0.8,
+                        width * size_scale * 0.38 * params["ry_scale"],
+                        params["angle_offset"],
+                        max(0.0, min(1.0, base * 0.37
+                                     * (0.50 + 0.90 * density)
+                                     * params["alpha_scale"])),
+                        0.0, 0.0, 0.0))
+                continue
+            step = width * (0.85 - 0.55 * density)
+            count = max(1, min(1400, int(math.ceil(total / max(4.0, step)))))
+            for index in range(count):
+                dist = min(total, (index + 0.5) * step)
+                (px, py), (tx, ty) = _brush_sample(segments, total, dist)
+                nx, ny = -ty, tx
+                side = max(-1.15, min(1.15,
+                                       rng.gauss(0.0,
+                                                 params["side_sigma"])))
+                offset = side * width * 0.5 * params["reach"]
+                patch_alpha = base * rng.uniform(0.24, 0.50)
+                patch_alpha *= 0.50 + 0.90 * density
+                patch_alpha *= 1.0 - 0.35 * min(1.0, abs(side))
+                patch_alpha *= params["alpha_scale"]
+                edge_lift = max(0.0, abs(side) - 0.45)
+                patch_alpha *= 1.0 + params["edge"] * edge_lift * 1.2
+                size_factor = 1.0
+                if not run_closed:
+                    end = (min(dist, total - dist)
+                           / max(1.0, width * 1.1))
+                    end_factor = max(0.08, min(1.0, end))
+                    taper = params["taper"]
+                    patch_alpha *= end_factor ** (1.0 + 2.0 * taper)
+                    size_factor = 0.35 + 0.65 * (end_factor ** taper) \
+                        if taper > 0.01 else 1.0
+                patches.append((
+                    px + nx * offset,
+                    py + ny * offset,
+                    width * size_scale * rng.uniform(0.55, 1.10)
+                    * params["rx_scale"] * size_factor,
+                    width * size_scale * rng.uniform(0.26, 0.50)
+                    * params["ry_scale"] * size_factor,
+                    math.atan2(ty, tx) + params["angle_offset"]
+                    + rng.uniform(-params["angle_jitter"],
+                                  params["angle_jitter"]),
+                    max(0.0, min(1.0, patch_alpha)),
+                    (rng.random() * 2.0 - 1.0) * params["variation"],
+                    max(0.0, min(1.0, abs(side))),
+                    params["edge"] * edge_lift,
+                ))
+    return patches
+
+
+def _brush_wash_color(stroke, color, tone, alpha, blend=0.0,
+                      darken=0.0) -> QColor:
+    """One patch colour: analogous to the brush colour.
+
+    The hue strays at most about 24 degrees to either side, with a
+    small saturation and value drift, so the wash stays in the same
+    family instead of turning into a contrasting colour. With
+    Gradient Outward the patch first blends from the brush colour
+    toward Brush 2 by ``blend`` (0 in the middle, 1 at the sides)
+    and the analogous play happens around the colour it reached.
+    Edge darkening mixes the result toward black by ``darken``.
+    """
+    base = QColor(color)
+    if not base.isValid():
+        base = QColor(_BRUSH["color"])
+    if str(stroke.get("bg") or "off") == "out":
+        second = QColor(str(stroke.get("c2") or ""))
+        if second.isValid():
+            base = _mix_colors(base, second,
+                               max(0.0, min(1.0, blend)))
+    hue, sat, value, _alpha = base.getHsvF()
+    tone = max(-1.0, min(1.0, float(tone)))
+    if hue < 0.0:
+        # A grey, black or white brush has no hue to stray in; the
+        # tone play is value only, never an invented colour.
+        shade = QColor.fromHsvF(
+            0.0, 0.0, max(0.0, min(1.0, value * (1.0 + 0.10 * tone))))
+    else:
+        shade = QColor.fromHsvF(
+            (hue + tone * 0.067) % 1.0,
+            max(0.0, min(1.0, sat * (1.0 + 0.05 * abs(tone)))),
+            max(0.0, min(1.0, value * (1.0 + 0.10 * tone))))
+    if darken > 0.01:
+        shade = _mix_colors(shade, QColor("#000000"),
+                            max(0.0, min(0.6, darken * 0.55)))
+    shade.setAlphaF(max(0.0, min(1.0, alpha)))
+    return shade
+
+
+def _paint_brush_wash(painter, pts, stroke, color, width: float,
+                      alpha: float, closed: bool = False,
+                      extra_contours=None) -> None:
+    """The brush wash: soft analogous tones, no edge, no core line.
+
+    Every contour is painted, so a brush face contour follows the
+    outer loop and each hole, closing each loop that is fully
+    visible, and a brush face texture lays the wash along its marks.
+    """
+    contours = [pts] + list(extra_contours or [])
+    patches = _brush_wash_geometry(contours, stroke, width, alpha,
+                                   closed)
+    painter.setPen(Qt.NoPen)
+    for x, y, rx, ry, angle, patch_alpha, tone, blend, darken in patches:
+        shade = _brush_wash_color(stroke, color, tone, patch_alpha,
+                                  blend, darken)
+        gradient = QRadialGradient(QPointF(0.0, 0.0), 1.0)
+        gradient.setColorAt(0.0, shade)
+        rim = QColor(shade)
+        rim.setAlphaF(0.0)
+        gradient.setColorAt(1.0, rim)
+        painter.save()
+        painter.translate(x, y)
+        painter.rotate(math.degrees(angle))
+        painter.scale(max(0.5, rx), max(0.5, ry))
+        painter.setBrush(QBrush(gradient))
+        painter.drawEllipse(QPointF(0.0, 0.0), 1.0, 1.0)
+        painter.restore()
+    painter.setBrush(Qt.NoBrush)
+
+
+#: The wobble of each sketchy pass, memoised: a stroke keeps its lay.
 _JITTER: dict = {}
 
 
@@ -2223,26 +2471,17 @@ def _noise(seed: int, a: int, b: int) -> float:
     return ((value % 20001) / 10000.0) - 1.0
 
 
-def _jitter_amount(stroke, width: float) -> float:
-    """How far, in pixels, a shell may wander from the path."""
-    try:
-        amount = float(stroke.get("jt") or 0.0)
-    except (TypeError, ValueError):
-        amount = 0.0
-    return max(0.0, min(1.0, amount)) * width * 0.22
-
-
 #: Samples between two anchors of the wobble. A per-sample random offset
 #: tears the edge into spikes; a value every few samples, interpolated,
-#: gives the slow wander an airbrush has.
+#: gives the slow wander a sketchy pass has.
 JITTER_SPAN = 8
 
 
 def _jitter_noise(seed: int, shell: int, count: int):
-    """``[(nx, ny), ...]`` in -1..1 for one shell, cached.
+    """``[(nx, ny), ...]`` in -1..1 for one pass, cached.
 
     The offsets are anchored every ``JITTER_SPAN`` samples and blended in
-    between, so the shell wanders instead of crackling.
+    between, so the pass wanders instead of crackling.
     """
     key = (seed, shell, count)
     got = _JITTER.get(key)
@@ -2266,7 +2505,7 @@ def _jitter_noise(seed: int, shell: int, count: int):
 
 
 def _jitter(pts, amount: float, seed: int, shell: int):
-    """One shell's points, nudged: the airbrush wobble of the mark.
+    """One pass's points, nudged: the wobble of the mark.
 
     The offsets come from the stroke's own seed, so they are the same on
     every frame -- the grain belongs to the stroke, not to the moment.
@@ -2317,49 +2556,6 @@ def _pen_wobble(pts, amount: float, seed: int):
         offset = amount * max(0.0, envelope) * wave
         out.append((x + nx * offset, y + ny * offset, front))
     return out
-
-
-def _grain_dots(seed: str, count: int):
-    """Stable ``[(dx, dy, faint), ...]`` specks for a stroke."""
-    key = (seed, count)
-    if _GRAIN["key"] == key:
-        return _GRAIN["dots"]
-    state = _hash_text(seed)
-    dots = []
-    for _ in range(count):
-        state = (state * 1103515245 + 12345) & 0x7FFFFFFF
-        radius = 0.35 + (state % 1000) / 1000.0 * 0.65
-        state = (state * 1103515245 + 12345) & 0x7FFFFFFF
-        angle = (state % 62832) / 10000.0
-        state = (state * 1103515245 + 12345) & 0x7FFFFFFF
-        faint = 0.25 + (state % 1000) / 1000.0 * 0.55
-        dots.append((math.cos(angle) * radius, math.sin(angle) * radius,
-                     faint))
-    _GRAIN["key"], _GRAIN["dots"] = key, dots
-    return dots
-
-
-def _paint_grain(painter, pts, color, width: float, alpha: float,
-                 seed: str) -> None:
-    """A few faint specks around the halo -- the 'dust' of the brush."""
-    if width < 8.0 or alpha <= 0.02 or len(pts) < 2:
-        return
-    dots = _grain_dots(seed, 24)
-    if not dots:
-        return
-    radius = max(0.7, width * 0.022)
-    painter.setPen(Qt.NoPen)
-    for index in range(0, len(pts), 4):
-        x, y, front = pts[index]
-        if not front:
-            continue
-        dx, dy, faint = dots[(index // 4) % len(dots)]
-        shade = QColor(color)
-        shade.setAlphaF(max(0.0, min(1.0, alpha * 0.22 * faint)))
-        painter.setBrush(QBrush(shade, Qt.SolidPattern))
-        painter.drawEllipse(QPointF(x + dx * width * 0.42,
-                                    y + dy * width * 0.42), radius, radius)
-    painter.setBrush(Qt.NoBrush)
 
 
 def _cap_style(stroke):
@@ -2470,143 +2666,6 @@ def _paint_specks(painter, contours, color, width, alpha, seed,
         painter.drawEllipse(QPointF(x, y), r, r)
     painter.setBrush(Qt.NoBrush)
 
-
-
-def _paint_soft(painter, pts, stroke, color, width: float,
-                alpha: float, closed: bool = False,
-                extra_contours=None) -> None:
-    """A halo instead of a line: no edge, no core, only a fade.
-
-    Every contour is painted, so a brush face contour follows the
-    outer loop and each hole, closing each loop that is fully visible.
-    """
-    contours = [pts] + list(extra_contours or [])
-    if not any(_runs(contour) for contour in contours):
-        return
-    soft = max(0.0, min(1.0, float(stroke.get("soft") or 0.0)))
-    base = _stroke_alpha(stroke, alpha)
-    # A stored smooth of 0 is deliberate (an exact face contour); only a
-    # missing value falls back to the freehand brush smoothing.
-    smooth = int(stroke["smooth"]) if stroke.get("smooth") is not None else 2
-    profile = str(stroke.get("pf") or "even")
-    seed = _hash_text(stroke.get("id") or "draft")
-    amount = _jitter_amount(stroke, width)
-    shells = _soft_shells(width, soft, base, profile)
-    for shell, (shell_width, shell_alpha) in enumerate(shells):
-        if shell_alpha <= 0.004:
-            continue
-        shade = _shell_color(stroke, color, shell, len(shells))
-        shade.setAlphaF(max(0.0, min(1.0, shell_alpha)))
-        pen = QPen(shade, max(0.5, shell_width))
-        pen.setCapStyle(Qt.RoundCap)
-        pen.setJoinStyle(Qt.RoundJoin)
-        pen.setStyle(Qt.SolidLine)
-        painter.setPen(pen)
-        painter.setBrush(Qt.NoBrush)
-        radius = max(0.5, shell_width / 2.0)
-        for index, contour in enumerate(contours):
-            wobble = _jitter(contour, amount, seed + index * 7919, shell)
-            for run in _runs(wobble):
-                if len(run) == 1:
-                    painter.drawEllipse(QPointF(run[0][0], run[0][1]),
-                                        radius, radius)
-                    continue
-                taper = _fx01(stroke.get("tp"))
-                if taper > 0.01 and not closed:
-                    samples = _samples(run, False,
-                                       step=max(4.0, width * 0.22))
-                    for a, b in zip(samples, samples[1:]):
-                        factor = _taper_factor((a[4] + b[4]) / 2.0,
-                                               taper)
-                        seg_pen = QPen(shade, max(
-                            0.5, shell_width * factor))
-                        seg_pen.setCapStyle(Qt.RoundCap)
-                        painter.setPen(seg_pen)
-                        painter.drawLine(QPointF(a[0], a[1]),
-                                         QPointF(b[0], b[1]))
-                    painter.setPen(pen)
-                    continue
-                painter.drawPath(_smooth_path(
-                    run, closed and len(run) == len(contour), smooth))
-    texture = str(stroke.get("tx") or "smooth")
-    grain = max(_fx01(stroke.get("gr")),
-                0.55 if texture == "grain" else 0.0,
-                0.45 if soft >= 0.6 else 0.0)
-    scatter = max(_fx01(stroke.get("sc")),
-                  0.65 if texture == "splatter" else 0.0)
-    if texture == "splatter":
-        grain = max(grain, 0.8)
-    if grain > 0.01:
-        _paint_specks(painter, contours, color, width, base, seed,
-                      grain, scatter, closed)
-    bristle = max(_fx01(stroke.get("br")),
-                  0.75 if texture == "dry" else 0.0)
-    if bristle > 0.01:
-        strands = 5 + int(round(bristle * 8))
-        shade = QColor(color)
-        shade.setAlphaF(max(0.0, min(1.0, base * (0.15 + 0.4 * bristle))))
-        pen = QPen(shade, max(0.7, width * 0.035))
-        pen.setCapStyle(Qt.RoundCap)
-        if texture == "dry":
-            pen.setDashPattern([2.2, 0.7, 0.8, 1.1])
-        painter.setPen(pen)
-        painter.setBrush(Qt.NoBrush)
-        for contour in contours:
-            for run in _runs(contour):
-                if len(run) < 2:
-                    continue
-                for i in range(strands):
-                    frac = (i / max(1, strands - 1) - 0.5) * 0.82
-                    strand = _offset_run(
-                        run, frac * width,
-                        closed and len(run) == len(contour))
-                    painter.drawPath(_smooth_path(
-                        strand, closed and len(run) == len(contour),
-                        smooth))
-    edge = max(_fx01(stroke.get("ed")),
-               0.75 if texture == "watercolor" else 0.0)
-    if edge > 0.01:
-        dark = _mix_colors(QColor(color), QColor("#000000"), 0.35)
-        dark.setAlphaF(max(0.0, min(1.0, base * edge * 0.85)))
-        pen = QPen(dark, max(0.8, width * 0.055))
-        pen.setCapStyle(Qt.RoundCap)
-        pen.setJoinStyle(Qt.RoundJoin)
-        painter.setPen(pen)
-        painter.setBrush(Qt.NoBrush)
-        for contour in contours:
-            for run in _runs(contour):
-                if len(run) < 2:
-                    continue
-                for side in (-0.46, 0.46):
-                    rim = _offset_run(run, side * width,
-                                      closed and len(run) == len(contour))
-                    painter.drawPath(_smooth_path(
-                        rim, closed and len(run) == len(contour), smooth))
-    tip = str(stroke.get("tip") or "round")
-    if tip in ("flat", "chisel"):
-        shade = QColor(color)
-        shade.setAlphaF(max(0.0, min(1.0, base * 0.4)))
-        painter.setPen(Qt.NoPen)
-        painter.setBrush(QBrush(shade, Qt.SolidPattern))
-        ry = width * (0.16 if tip == "flat" else 0.07)
-        for contour in contours:
-            for run in _runs(contour):
-                for x, y, tx, ty, t, _d in _samples(
-                        run, closed and len(run) == len(contour),
-                        step=max(4.0, width * 0.28)):
-                    factor = _taper_factor(t, _fx01(stroke.get("tp")),
-                                           closed)
-                    painter.save()
-                    painter.translate(x, y)
-                    angle = math.degrees(math.atan2(ty, tx))
-                    if tip == "chisel":
-                        angle += 35.0
-                    painter.rotate(angle)
-                    painter.drawEllipse(QPointF(0.0, 0.0),
-                                        width * 0.5 * factor,
-                                        max(0.6, ry * factor))
-                    painter.restore()
-        painter.setBrush(Qt.NoBrush)
 
 
 def _stroke_world_contours(stroke):
@@ -2795,7 +2854,7 @@ def _pencil_segments(run, stroke, width, closed=False):
 
 def _paint_pencil(painter, projected, stroke, color, width, alpha,
                   zoom: float = 1.0):
-    """A graphite mark shedding powder: smudge, broken core, loose dust."""
+    """A graphite mark shedding powder: smudge, broken core, loose powder."""
     closed = bool(stroke.get("closed"))
     base = _stroke_alpha(stroke, alpha)
     seed = _hash_text(stroke.get("id") or "draft")
@@ -2870,8 +2929,8 @@ def _paint_stroke(painter, pts, stroke, scale: float = 1.0,
     width = max(0.5, float(stroke.get("w") or 3.0) * scale)
     smooth = int(stroke.get("smooth") or 0)
 
-    if float(stroke.get("soft") or 0.0) > 0.01:
-        _paint_soft(painter, pts, stroke, color, width, alpha,
+    if _is_brush_stroke(stroke):
+        _paint_brush_wash(painter, pts, stroke, color, width, alpha,
                     closed=bool(stroke.get("closed")),
                     extra_contours=extra_contours)
         return
@@ -3101,17 +3160,19 @@ def _segment_distance(px, py, x0, y0, x1, y1) -> float:
 def _pick(viewport, strokes, sx, sy, skip=()):
     """The id of the stroke nearest to the pixel, within its reach, or None.
 
-    A solid stroke is picked within ``PICK_PX`` of its line; a soft one can
-    be picked anywhere inside its halo, because that is the part you see.
+    A solid stroke is picked within ``PICK_PX`` of its line; a brush
+    stroke can be picked anywhere inside its wash, because that is the
+    part you see.
     """
     best, best_score = None, 1.0
     for st in strokes:
         if not st.get("visible", True) or st["id"] in skip:
             continue
         reach = PICK_PX
-        if float(st.get("soft") or 0.0) > 0.01:
-            reach = max(PICK_PX, float(st.get("w") or 0.0)
-                        * _zoom_factor(viewport, st) * 0.5)
+        if _is_brush_stroke(st):
+            reach = _brush_pick_reach(
+                st, float(st.get("w") or 0.0)
+                * _zoom_factor(viewport, st))
         for contour in _stroke_world_contours(st):
             pts = _project(viewport, contour)
             for (x0, y0, f0), (x1, y1, f1) in zip(pts, pts[1:]):
@@ -3695,17 +3756,19 @@ class ScribblePencilTool(ScribbleTool):
 
 
 class ScribbleBrushTool(ScribbleTool):
-    """A soft brush: a halo that fades out, like a breath or dust.
+    """A soft brush: a wash of overlapping analogous tones.
 
-    Deliberately not a pen with a different width. The stroke is laid down
-    as shells -- narrow and dense in the middle, wider and fainter outwards
-    -- so the mark has no edge and no core line, and the sample capture,
-    smoothing and undo behaviour of the pen are reused as they are.
+    Deliberately not a pen with a different width. The stroke is laid
+    down as soft patches of tone analogous to the brush colour --
+    denser in the middle, thinning past the edges, dissolving at the
+    ends -- so the mark has no edge and no core line, and the sample
+    capture, smoothing and undo behaviour of the pen are reused.
     """
 
     name = "Croquis on model brush"
-    description = ("A soft brush: a halo that fades to nothing, like a breath "
-                   "or a cloud of dust.")
+    description = ("A soft brush: overlapping tones analogous to the "
+                   "brush colour, denser in the middle, with no edge "
+                   "and no core line.")
     uses_snap = False
     qt_cursor = Qt.CursorShape.CrossCursor
 
@@ -4040,7 +4103,12 @@ def _partial_erase_stroke(stroke, viewport, erase_path):
                     replacement["c"] = PALETTE[0][1]
             replacement.update(
                 id=uuid.uuid4().hex[:12], p=list(fragment), contours=[],
-                kind=("free" if stroke.get("kind") == "free" else "partial"),
+                # A cut brush fragment keeps painting as brush wash,
+                # even at Softness 0, where kind alone decides.
+                kind=("free" if stroke.get("kind") == "free"
+                      else stroke.get("kind")
+                      if stroke.get("kind") in BRUSH_KINDS
+                      else "partial"),
                 fill=0.0, closed=bool(stroke.get("closed")) and not did_cut)
             pieces.append(replacement)
     return pieces, True
@@ -4268,7 +4336,7 @@ def _boolean_combine(strokes, operation):
     """
     if len(strokes) < 2:
         return None, "Select at least two closed shapes with Move's fence."
-    if any(not st.get("closed") or float(st.get("soft") or 0.0) > 0.01
+    if any(not st.get("closed") or _is_brush_stroke(st)
            for st in strokes):
         return None, "Boolean operations need closed, non-brush shapes."
     first_contours = _stroke_world_contours(strokes[0])
@@ -5425,6 +5493,35 @@ def _svg_offset_paths(out, stroke, projected, color, width, alpha,
 
 
 
+
+def _svg_brush_wash(out, stroke, projected, color, width):
+    """The brush wash as SVG: the same patches as the viewport.
+
+    Each soft patch is an ellipse filled with its own radial
+    gradient, dissolving to nothing at the rim, in a tone analogous
+    to the brush colour -- no shells, no specks, no core line.
+    """
+    patches = _brush_wash_geometry(
+        projected, stroke, width, 1.0, bool(stroke.get("closed")))
+    ident = "brush-" + _sanitize(str(stroke.get("id") or "x"))
+    for index, (x, y, rx, ry, angle, patch_alpha, tone, blend,
+                darken) in enumerate(patches):
+        shade = _brush_wash_color(stroke, color, tone, patch_alpha,
+                                  blend, darken)
+        grad_id = f"{ident}-{index}"
+        out.append(
+            f'<defs><radialGradient id="{grad_id}">'
+            f'<stop offset="0" stop-color="{shade.name()}" '
+            f'stop-opacity="{shade.alphaF():.3f}"/>'
+            f'<stop offset="1" stop-color="{shade.name()}" '
+            f'stop-opacity="0"/></radialGradient></defs>')
+        out.append(
+            f'<ellipse cx="{x:.2f}" cy="{y:.2f}" '
+            f'rx="{max(0.5, rx):.2f}" ry="{max(0.5, ry):.2f}" '
+            f'transform="rotate({math.degrees(angle):.2f} '
+            f'{x:.2f} {y:.2f})" fill="url(#{grad_id})"/>')
+
+
 def svg_text(app=None, viewport=None, scene=None, size=None,
              scale=None, background=None) -> str:
     """The annotations as SVG -- the shapes stay sharp at any zoom."""
@@ -5475,116 +5572,9 @@ def svg_text(app=None, viewport=None, scene=None, size=None,
                         pts = projected[0]
                 flat = [point for contour in projected for point in contour]
                 fill = float(stroke["fill"] or 0.0)
-                softness = float(stroke.get("soft") or 0.0)
-                if softness > 0.01:
-                    base = _stroke_alpha(stroke)
-                    smoothness = (int(stroke["smooth"])
-                                  if stroke.get("smooth") is not None else 2)
-                    seed = _hash_text(stroke.get("id") or "draft")
-                    amount = _jitter_amount(stroke, width_px)
-                    shells = _soft_shells(width_px, softness, base,
-                                          str(stroke.get("pf") or "even"))
-                    for shell, (shell_w, shell_a) in enumerate(shells):
-                        if shell_a <= 0.004:
-                            continue
-                        shell_color = _shell_color(stroke, color, shell,
-                                                   len(shells)).name()
-                        for index, contour in enumerate(projected):
-                            wobble = _jitter(contour, amount,
-                                             seed + index * 7919, shell)
-                            for run in _runs(wobble):
-                                if len(run) < 2:
-                                    continue
-                                if _fx01(stroke.get("tp")) > 0.01 and \
-                                        not stroke.get("closed"):
-                                    samples = _samples(
-                                        run, False,
-                                        step=max(8.0, width_px * 0.5))
-                                    for a, b in zip(samples, samples[1:]):
-                                        factor = _taper_factor(
-                                            (a[4] + b[4]) / 2.0,
-                                            _fx01(stroke.get("tp")))
-                                        out.append(
-                                            f'<line x1="{a[0]:.2f}" '
-                                            f'y1="{a[1]:.2f}" '
-                                            f'x2="{b[0]:.2f}" '
-                                            f'y2="{b[1]:.2f}" '
-                                            f'stroke="{shell_color}" '
-                                            f'stroke-opacity="{shell_a:.3f}" '
-                                            f'stroke-width="'
-                                            f'{shell_w * factor:.2f}" '
-                                            f'stroke-linecap="round"/>')
-                                    continue
-                                data = _path_data(_smooth_path(
-                                    run,
-                                    bool(stroke.get("closed"))
-                                    and len(run) == len(contour),
-                                    smoothness))
-                                if data:
-                                    out.append(
-                                        f'<path d="{data}" fill="none" '
-                                        f'stroke="{shell_color}" '
-                                        f'stroke-opacity="{shell_a:.3f}" '
-                                        f'stroke-width="{shell_w:.2f}" '
-                                        f'stroke-linecap="round" '
-                                        f'stroke-linejoin="round"/>')
-                    texture = str(stroke.get("tx") or "smooth")
-                    grain = max(_fx01(stroke.get("gr")),
-                                0.55 if texture == "grain" else 0.0,
-                                0.8 if texture == "splatter" else 0.0)
-                    scatter = max(_fx01(stroke.get("sc")),
-                                  0.65 if texture == "splatter" else 0.0)
-                    if grain > 0.01:
-                        _svg_specks(out, stroke, projected, color,
-                                    width_px, base, grain, scatter)
-                    bristle = max(_fx01(stroke.get("br")),
-                                  0.75 if texture == "dry" else 0.0)
-                    if bristle > 0.01:
-                        strands = 5 + int(round(bristle * 8))
-                        offsets = [((i / max(1, strands - 1) - 0.5)
-                                    * 0.82 * width_px)
-                                   for i in range(strands)]
-                        _svg_offset_paths(
-                            out, stroke, projected, color,
-                            max(0.7, width_px * 0.035),
-                            base * (0.15 + 0.4 * bristle), offsets,
-                            smoothness,
-                            dash="8 3 3 4" if texture == "dry" else "")
-                    edge = max(_fx01(stroke.get("ed")),
-                               0.75 if texture == "watercolor" else 0.0)
-                    if edge > 0.01:
-                        dark = _mix_colors(QColor(color),
-                                           QColor("#000000"), 0.35).name()
-                        _svg_offset_paths(
-                            out, stroke, projected, dark,
-                            max(0.8, width_px * 0.055),
-                            base * edge * 0.85,
-                            [-0.46 * width_px, 0.46 * width_px],
-                            smoothness)
-                    tip = str(stroke.get("tip") or "round")
-                    if tip in ("flat", "chisel"):
-                        ry = width_px * (0.16 if tip == "flat" else 0.07)
-                        for contour in projected:
-                            for run in _runs(contour):
-                                for x, y, tx, ty, t, _d in _samples(
-                                        run, bool(stroke.get("closed")),
-                                        step=max(4.0, width_px * 0.28)):
-                                    angle = math.degrees(
-                                        math.atan2(ty, tx))
-                                    if tip == "chisel":
-                                        angle += 35.0
-                                    factor = _taper_factor(
-                                        t, _fx01(stroke.get("tp")),
-                                        bool(stroke.get("closed")))
-                                    out.append(
-                                        f'<ellipse cx="{x:.2f}" '
-                                        f'cy="{y:.2f}" '
-                                        f'rx="{width_px * 0.5 * factor:.2f}" '
-                                        f'ry="{max(0.6, ry * factor):.2f}" '
-                                        f'fill="{color}" '
-                                        f'fill-opacity="{base * 0.4:.3f}" '
-                                        f'transform="rotate({angle:.1f} '
-                                        f'{x:.2f} {y:.2f})"/>')
+                if _is_brush_stroke(stroke):
+                    _svg_brush_wash(out, stroke, projected, color,
+                                    width_px)
                     continue
                 if str(stroke.get("kind") or "") in (
                         "pencil", "face_contour_pencil",
@@ -6289,7 +6279,7 @@ class ScribblePanel(QWidget):
         self.texture_tool.setToolTip(
             "Instrument whose pattern the directional texture assumes: "
             "pencil graphite and powder, pen line and effects, or brush "
-            "halo and texture")
+            "wash and texture")
         self.texture_tool.currentIndexChanged.connect(
             self._on_texture_tool)
         self.texture_angle = QSpinBox()
@@ -6445,7 +6435,7 @@ class ScribblePanel(QWidget):
 
 
         # ---- Brush ---------------------------------------------------------
-        # The brush is its own tool: a halo, not a pen with a big width.
+        # The brush is its own tool: a wash, not a pen with a big width.
         self.brush_colors = QComboBox()
         self._build_colors(self.brush_colors, _BRUSH["color"], same=False)
         self.brush_colors.currentIndexChanged.connect(self._on_brush_color)
@@ -6461,7 +6451,7 @@ class ScribblePanel(QWidget):
         self.brush2_colors.currentIndexChanged.connect(self._on_brush2)
         self.brush2_btn = QPushButton()
         self.brush2_btn.setFixedWidth(30)
-        self.brush2_btn.setToolTip("The colour the halo fades into")
+        self.brush2_btn.setToolTip("The colour the wash fades into at its edges")
         self.brush2_btn.clicked.connect(
             lambda _c=False: self._pick_color("brush2"))
 
@@ -6471,7 +6461,8 @@ class ScribblePanel(QWidget):
         self._select_data(self.brush_grad, _BRUSH["grad"])
         self.brush_grad.currentIndexChanged.connect(self._on_brush_grad)
         self.brush_grad.setToolTip(
-            "Outward takes the halo from the brush colour to 'Brush 2'")
+            "Outward takes the wash from the brush colour in the middle "
+            "to 'Brush 2' toward the edges")
 
         self.brush_width = QSpinBox()
         self.brush_width.setRange(2, 200)
@@ -6487,6 +6478,9 @@ class ScribblePanel(QWidget):
         self.brush_soft.setSuffix(" %")
         self.brush_soft.setValue(int(round(float(_BRUSH["soft"]) * 100)))
         self.brush_soft.valueChanged.connect(self._on_brush_soft)
+        self.brush_soft.setToolTip(
+            "Softer lays larger, paler washes of analogous tone that "
+            "spread further; harder lays smaller, denser ones")
 
         self.brush_profile = QComboBox()
         for label, value in PROFILES:
@@ -6495,8 +6489,8 @@ class ScribblePanel(QWidget):
         self.brush_profile.currentIndexChanged.connect(
             self._on_brush_profile)
         self.brush_profile.setToolTip(
-            "How the halo falls away: a bright middle that dies quickly, or "
-            "the whole width spread thin")
+            "How the wash falls away: Concentrated keeps a narrower, "
+            "stronger middle, Diffuse spreads wider and weaker")
 
         self.brush_jitter = QSpinBox()
         self.brush_jitter.setRange(0, 100)
@@ -6504,13 +6498,14 @@ class ScribblePanel(QWidget):
         self.brush_jitter.setValue(int(round(float(_BRUSH["jitter"]) * 100)))
         self.brush_jitter.valueChanged.connect(self._on_brush_jitter)
         self.brush_jitter.setToolTip(
-            "Wander of each layer: airbrush instead of a uniform band")
+            "How far each soft wash strays and turns from the brush path")
 
         self.brush_alpha = QSpinBox()
         self.brush_alpha.setRange(5, 100)
         self.brush_alpha.setSuffix(" %")
         self.brush_alpha.setValue(int(round(float(_BRUSH["alpha"]) * 100)))
         self.brush_alpha.valueChanged.connect(self._on_brush_alpha)
+        self.brush_alpha.setToolTip("Brush opacity")
 
 
         # ---- Pen and brush effects --------------------------------------
@@ -6565,26 +6560,27 @@ class ScribblePanel(QWidget):
         self.brush_tip = fx_combo(
             BRUSH_TIPS, _BRUSH["tip"],
             lambda _i: self._on_brush_fx("tip", self.brush_tip),
-            "Brush tip: round halo, flat band or angled chisel")
+            "Brush tip: round wash, flat wide wash or angled chisel wash")
         self.brush_texture = fx_combo(
             BRUSH_TEXTURES, _BRUSH["texture"],
             lambda _i: self._on_brush_fx("texture", self.brush_texture),
-            "Brush texture: smooth, grain, splatter, dry bristle or "
-            "watercolor with a darkened edge")
+            "Brush texture: smooth wash, grainier and smaller washes, "
+            "splatter thrown further out, dry bristle elongated along "
+            "the stroke, or watercolor with darkened edges")
         self.brush_scatter = fx_spin(
             _BRUSH["scatter"],
             lambda v: self._on_brush_fx_num("scatter", v),
-            "How far grain and splatter spread from the brush path")
+            "How far the wash spreads past the brush width")
         self.brush_grain = fx_spin(
             _BRUSH["grain"], lambda v: self._on_brush_fx_num("grain", v),
-            "Specks in and around the brush mark")
+            "More, smaller washes with stronger tone variation")
         self.brush_bristle = fx_spin(
             _BRUSH["bristle"],
             lambda v: self._on_brush_fx_num("bristle", v),
-            "Parallel strands inside the brush mark, like dry brush")
+            "Elongates the wash along the stroke, like dry brush")
         self.brush_edge = fx_spin(
             _BRUSH["edge"], lambda v: self._on_brush_fx_num("edge", v),
-            "Darkened rims at both sides, like watercolor pooling")
+            "Wash darkens toward both sides, like watercolor pooling")
         self.brush_taper = fx_spin(
             _BRUSH["taper"], lambda v: self._on_brush_fx_num("taper", v),
             "Pinch open brush ends to a point")
@@ -7142,7 +7138,7 @@ class ScribblePanel(QWidget):
         elif kind == "ScribbleTool":
             text = "Pen ready -- press, drag and release over the model."
         elif kind == "ScribbleBrushTool":
-            text = (f"Brush ready -- a soft halo, {int(_BRUSH['width'])} px, "
+            text = (f"Brush ready -- a soft wash, {int(_BRUSH['width'])} px, "
                     f"{int(round(float(_BRUSH['soft']) * 100))}% soft.")
         elif kind == "ScribbleShapeTool":
             text = f"Shapes ready -- {_SHAPE['kind']}."
@@ -8299,7 +8295,7 @@ def setup(app) -> None:
             tip="Free-hand line over the model.")
         app.add_menu_action(
             "Croquis on model -- Brush", lambda: _take_tool(app, ScribbleBrushTool),
-            tip="A soft halo that fades out, like a breath or dust.")
+            tip="A soft wash of tones analogous to the brush colour.")
         app.add_menu_action(
             "Croquis on model -- Shapes", lambda: _take_tool(app, ScribbleShapeTool),
             tip="Lines, arcs, rectangles, circles and polygons, with snaps.")
